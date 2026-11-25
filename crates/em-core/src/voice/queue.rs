@@ -29,13 +29,25 @@ impl CloneQueue {
                     continue;
                 }
                 let l = lg.lock().clone();
+                let started = std::time::Instant::now();
+                let mut first: Option<std::time::Duration> = None;
+                let mut samples = 0usize;
                 let result = client
                     .synthesize(&sentence, &l, |pcm| {
+                        first.get_or_insert_with(|| started.elapsed());
+                        samples += pcm.len();
                         ep.load(Ordering::SeqCst) == tag && out.send(pcm).is_ok()
                     })
                     .await;
-                if let Err(e) = result {
-                    tracing::warn!("clone tts failed: {e}");
+                match result {
+                    Ok(()) => tracing::info!(
+                        "clone tts {} chars: first audio {:?}, {:.1}s audio in {:?}",
+                        sentence.chars().count(),
+                        first.unwrap_or_default(),
+                        samples as f32 / 24_000.0,
+                        started.elapsed()
+                    ),
+                    Err(e) => tracing::warn!("clone tts failed: {e}"),
                 }
             }
         });

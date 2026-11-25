@@ -22,11 +22,28 @@ fn position_overlay(app: &tauri::App) {
     let _ = win.set_position(LogicalPosition::new((size.width - w) / 2.0, size.height - h - 80.0));
 }
 
+/// Log to ~/Library/Logs/dev.easymeeting.app/app.log (best effort).
+fn init_logging(app: &tauri::App) {
+    let Ok(dir) = app.path().app_log_dir() else { return };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("app.log")) else {
+        return;
+    };
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::sync::Mutex::new(file))
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .try_init();
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(shortcuts::plugin())
         .manage(AppState::new(Box::new(KeychainSecret::gemini())))
         .setup(|app| {
+            init_logging(app);
             position_overlay(app);
             let state = app.state::<AppState>();
             state.apply_probe(&audio_io::probe());

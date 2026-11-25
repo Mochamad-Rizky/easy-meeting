@@ -21,7 +21,7 @@ use tokio::sync::oneshot;
 use crate::commands::publish;
 use crate::engine::{AudioEngine, GeminiSlot};
 use crate::state::{AppState, SessionState};
-use crate::voice::{choose_audio_source, AudioSource};
+use crate::voice::{choose_audio_source, AudioSource, SourceLock};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,6 +91,7 @@ impl OutgoingSession {
             let state = app.state::<AppState>();
             let mut builder = TranscriptBuilder::new(Direction::Me);
             let mut sentences = SentenceBuffer::new();
+            let mut source_lock = SourceLock::default();
             // Speak a finished sentence with the cloned voice, creating the queue lazily
             // (the voice engine may become ready mid-session).
             let speak = |sentence: String| {
@@ -119,7 +120,8 @@ impl OutgoingSession {
                             let _ = app.emit("transcript", &line);
                         }
                         if let Some(s) = sentences.tick(now) {
-                            if !gate.discarding(now) && audio_source(&state) == AudioSource::Clone {
+                            let source = source_lock.current().unwrap_or_else(|| audio_source(&state));
+                            if !gate.discarding(now) && source == AudioSource::Clone {
                                 speak(s);
                             }
                         }
@@ -128,7 +130,11 @@ impl OutgoingSession {
                         let Some(ev) = ev else { break };
                         let now = Instant::now();
                         let admitted = gate.admit(&ev, now);
-                        let source = audio_source(&state);
+                        let live = audio_source(&state);
+                        let source = match &ev {
+                            LiveEvent::Audio(_) | LiveEvent::OutputTranscript { .. } => source_lock.source_for(live, now),
+                            _ => source_lock.current().unwrap_or(live),
+                        };
                         if source == AudioSource::Clone && !gate.discarding(now) {
                             match &ev {
                                 LiveEvent::OutputTranscript { text, .. } => {
@@ -172,6 +178,9 @@ impl OutgoingSession {
                                     let _ = app.emit("transcript", &line);
                                 }
                             }
+                        }
+                        if matches!(ev, LiveEvent::TurnComplete) {
+                            source_lock.end_turn();
                         }
                     }
                 }

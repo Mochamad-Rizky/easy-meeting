@@ -63,7 +63,9 @@ Terjemahan bisa diucapkan dengan **suaramu sendiri**. Clone suara berjalan sepen
 
 Cara kerjanya: Gemini tetap menerjemahkan secara simultan. Teks terjemahannya lalu diucapkan per kalimat oleh model lokal (setelah pemanasan sekitar 0,2 detik sampai suara pertama). Jedanya bertambah kira-kira satu kalimat dibanding suara Gemini. Kalau mesin suara belum siap atau berhenti, aplikasi otomatis kembali ke suara Gemini.
 
-Rekaman disimpan di `~/Library/Application Support/dev.easymeeting.app/voice/`. Kalau mesin suara gagal, lihat log di `sidecar.log` di folder yang sama.
+Rekaman disimpan di `~/Library/Application Support/dev.easymeeting.app/voice/`. Kalau mesin suara gagal, lihat log di `sidecar.log` di folder yang sama. Log aplikasi (sumber suara per ucapan, status mesin suara, waktu sintesis tiap kalimat) ada di `~/Library/Logs/dev.easymeeting.app/app.log`.
+
+Suara clone diucapkan per anak kalimat: bagian yang cukup panjang langsung diucapkan saat bertemu 「、」 atau koma, tanpa menunggu 「。」. Satu ucapan selalu memakai satu suara. Kalau mesin suara baru siap di tengah kalimat, kalimat itu diselesaikan dengan suara Gemini, dan kalimat berikutnya baru memakai suaramu.
 
 ## Hotkey global
 
