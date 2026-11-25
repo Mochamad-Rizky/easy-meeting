@@ -1,0 +1,8 @@
+target/
+node_modules/
+dist/
+.env*
+*.wav
+!crates/em-core/tests/fixtures/*.wav
+.superpowers/
+.DS_Store
