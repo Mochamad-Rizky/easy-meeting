@@ -1,0 +1,22 @@
+[package]
+name = "easy-meeting"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "easy_meeting_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1.0.105"
+cpal = "0.18.2"
+em-core = { path = "../crates/em-core" }
+parking_lot = "0.12.5"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tauri = { version = "2", features = ["macos-private-api"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = "0.1.44"

@@ -1,0 +1,33 @@
+mod commands;
+mod state;
+
+use em_core::secrets::KeychainSecret;
+use tauri::{LogicalPosition, Manager};
+
+use crate::state::AppState;
+
+/// Place the overlay centred near the bottom of the primary monitor.
+fn position_overlay(app: &tauri::App) {
+    let Some(win) = app.get_webview_window("overlay") else { return };
+    let Ok(Some(mon)) = win.primary_monitor() else { return };
+    let scale = mon.scale_factor();
+    let size = mon.size().to_logical::<f64>(scale);
+    let (w, h) = (900.0, 160.0);
+    let _ = win.set_position(LogicalPosition::new((size.width - w) / 2.0, size.height - h - 80.0));
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .manage(AppState::new(Box::new(KeychainSecret::gemini())))
+        .setup(|app| {
+            position_overlay(app);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_status,
+            commands::set_api_key,
+            commands::clear_api_key,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Easy Meeting");
+}

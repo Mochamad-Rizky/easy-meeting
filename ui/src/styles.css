@@ -1,0 +1,47 @@
+:root {
+  --bg: #f6f7f9;
+  --fg: #14171c;
+  --muted: #5d6673;
+  --card: #ffffff;
+  --border: #dde1e7;
+  --accent: #1f6feb;
+  --danger: #c8312a;
+  --ok: #1a7f37;
+  --warn: #b26a00;
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  font-size: 14px;
+  color: var(--fg);
+  background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181d;
+    --fg: #e8eaee;
+    --muted: #9aa3af;
+    --card: #1e2228;
+    --border: #2f353d;
+    --accent: #4c8dff;
+    --danger: #ff6b63;
+    --ok: #3fb950;
+    --warn: #e3a33a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+html.overlay-window, html.overlay-window body { background: transparent; }
+
+.panel { padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+.panel h1 { font-size: 20px; margin: 0; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 10px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+input, select, button { font: inherit; color: inherit; }
+input, select { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+input[type="password"] { flex: 1; min-width: 200px; }
+button { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: 0.5; cursor: default; }
+.error { color: var(--danger); margin: 8px 0 0; }
+
+.overlay { height: 100vh; border-radius: 14px; background: rgba(0, 0, 0, 0.55); color: #fff; padding: 10px 16px; overflow: hidden; }
+.overlay-empty { opacity: 0.7; height: 100%; display: flex; align-items: center; justify-content: center; }
