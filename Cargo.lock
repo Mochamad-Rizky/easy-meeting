@@ -906,6 +906,7 @@ dependencies = [
  "hound",
  "keyring",
  "parking_lot",
+ "reqwest",
  "rubato",
  "rustls",
  "serde",
