@@ -1,10 +1,18 @@
 //! Assembles streaming transcript fragments into overlay lines.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 pub use crate::gemini::LiveEvent;
+
+/// Process-wide so a restarted session never reuses ids the UI already holds.
+static NEXT_LINE_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_id() -> u64 {
+    NEXT_LINE_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 pub const LINE_IDLE_CLOSE: Duration = Duration::from_millis(1500);
 
@@ -33,7 +41,7 @@ pub struct TranscriptBuilder {
 impl TranscriptBuilder {
     pub fn new(direction: Direction) -> Self {
         Self {
-            line: TranscriptLine { id: 1, direction, original: String::new(), translated: String::new(), is_final: false },
+            line: TranscriptLine { id: next_id(), direction, original: String::new(), translated: String::new(), is_final: false },
             last_fragment: None,
         }
     }
@@ -69,7 +77,7 @@ impl TranscriptBuilder {
         }
         let mut done = self.line.clone();
         done.is_final = true;
-        self.line.id += 1;
+        self.line.id = next_id();
         self.line.original.clear();
         self.line.translated.clear();
         Some(done)
@@ -111,7 +119,7 @@ mod tests {
         assert!(done.is_final);
         assert_eq!(done.id, first.id);
         let next = b.on_event(&inp("b"), t).unwrap();
-        assert_eq!(next.id, first.id + 1);
+        assert!(next.id > first.id);
         assert_eq!(next.original, "b");
     }
 
@@ -131,6 +139,14 @@ mod tests {
         let mut b = TranscriptBuilder::new(Direction::Me);
         assert_eq!(b.on_event(&LiveEvent::TurnComplete, Instant::now()), None);
         assert_eq!(b.on_event(&LiveEvent::SetupComplete, Instant::now()), None);
+    }
+
+    #[test]
+    fn ids_unique_across_builders() {
+        let t = Instant::now();
+        let a = TranscriptBuilder::new(Direction::Me).on_event(&inp("a"), t).unwrap();
+        let b = TranscriptBuilder::new(Direction::Me).on_event(&inp("b"), t).unwrap();
+        assert_ne!(a.id, b.id, "a restarted session must not reuse line ids");
     }
 
     #[test]

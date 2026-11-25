@@ -277,7 +277,7 @@ Implementation can proceed without Step 1; Task 10's manual check needs it.
   }
   pub const LINE_IDLE_CLOSE: std::time::Duration = std::time::Duration::from_millis(1500);
   ```
-- Rules: `InputTranscript` appends to `original`, `OutputTranscript` appends to `translated` (both concatenated verbatim — Gemini fragments include their own leading spaces), each returns the updated line with `is_final=false`. `TurnComplete`, or `tick` with no fragment for ≥ `LINE_IDLE_CLOSE`, returns the line with `is_final=true` and starts a new line with `id + 1`. Closing an empty line returns `None`. Other events → `None`.
+- (Final fix #1: ids come from a process-wide counter, unique across sessions.) Rules: `InputTranscript` appends to `original`, `OutputTranscript` appends to `translated` (both concatenated verbatim — Gemini fragments include their own leading spaces), each returns the updated line with `is_final=false`. `TurnComplete`, or `tick` with no fragment for ≥ `LINE_IDLE_CLOSE`, returns the line with `is_final=true` and starts a new line with `id + 1`. Closing an empty line returns `None`. Other events → `None`.
 
 - [ ] **Step 1: Write failing tests:** `appends_fragments` (inputs "Baik, terima kasih atas" + " waktunya." → original "Baik, terima kasih atas waktunya."; outputs "はい、"+"お時間をありがとう" → translated "はい、お時間をありがとう"), `turn_complete_finalizes_and_new_id`, `idle_tick_finalizes` (tick at +1499 ms → None, +1500 ms → final), `empty_close_is_none`.
 - [ ] **Step 2:** FAIL → **Step 3:** implement → **Step 4:** PASS.
