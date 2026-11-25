@@ -157,3 +157,72 @@ async fn backlog_capped_to_one_second() {
     assert!(received <= 10, "sent {received} stale chunks");
     h.shutdown().await;
 }
+
+#[tokio::test]
+async fn setup_timeout_triggers_reconnect() {
+    let (l, url) = listener().await;
+    let mut c = cfg(&url);
+    c.setup_timeout = Duration::from_millis(150);
+    let mut h = spawn_live_translate(c);
+    let (mut ws, _) = accept(&l).await;
+    next_json(&mut ws).await; // never answer setup
+    wait_for(&mut h.events_rx, |e| *e == LiveEvent::Connection(ConnState::Reconnecting { attempt: 1 })).await;
+    let (mut ws2, _) = accept(&l).await;
+    next_json(&mut ws2).await;
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn stalled_handshake_times_out() {
+    let (l, url) = listener().await;
+    let mut c = cfg(&url);
+    c.io_timeout = Duration::from_millis(150);
+    let mut h = spawn_live_translate(c);
+    let (_tcp, _) = l.accept().await.unwrap(); // TCP open, never speaks WebSocket
+    wait_for(&mut h.events_rx, |e| *e == LiveEvent::Connection(ConnState::Reconnecting { attempt: 1 })).await;
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn rejected_handle_is_dropped_not_auth() {
+    let (l, url) = listener().await;
+    let mut h = spawn_live_translate(cfg(&url));
+    let (mut ws, _) = accept(&l).await;
+    next_json(&mut ws).await;
+    ws.send(Message::Text(r#"{"setupComplete":{}}"#.into())).await.unwrap();
+    ws.send(Message::Text(r#"{"sessionResumptionUpdate":{"newHandle":"h1","resumable":true}}"#.into()))
+        .await
+        .unwrap();
+    wait_for(&mut h.events_rx, |e| matches!(e, LiveEvent::ResumptionHandle(_))).await;
+    ws.close(None).await.unwrap();
+    drop(ws);
+
+    let (mut ws2, _) = accept(&l).await;
+    let setup = next_json(&mut ws2).await;
+    assert_eq!(setup["setup"]["sessionResumption"]["handle"], "h1");
+    ws2.close(Some(CloseFrame { code: CloseCode::Policy, reason: "invalid session handle".into() }))
+        .await
+        .unwrap();
+    drop(ws2);
+
+    let (mut ws3, _) = accept(&l).await;
+    let setup = next_json(&mut ws3).await;
+    assert!(setup["setup"]["sessionResumption"].get("handle").is_none(), "stale handle reused: {setup}");
+    ws3.send(Message::Text(r#"{"setupComplete":{}}"#.into())).await.unwrap();
+    wait_for(&mut h.events_rx, |e| *e == LiveEvent::Connection(ConnState::Connected)).await;
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn backoff_grows_when_dropped_right_after_setup() {
+    let (l, url) = listener().await;
+    let mut h = spawn_live_translate(cfg(&url));
+    for _ in 0..3 {
+        let (mut ws, _) = accept(&l).await;
+        next_json(&mut ws).await;
+        ws.send(Message::Text(r#"{"setupComplete":{}}"#.into())).await.unwrap();
+        ws.close(None).await.unwrap();
+    }
+    wait_for(&mut h.events_rx, |e| *e == LiveEvent::Connection(ConnState::Reconnecting { attempt: 3 })).await;
+    h.shutdown().await;
+}

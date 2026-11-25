@@ -1,6 +1,6 @@
 //! Long-lived Gemini Live Translate session with reconnect + resumption.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::{mpsc, oneshot};
@@ -24,6 +24,12 @@ pub struct LiveConfig {
     pub endpoint: String,
     /// First reconnect delay; doubles up to 30x this value.
     pub backoff_base: Duration,
+    /// Max time for the WebSocket handshake and for any single send/close.
+    pub io_timeout: Duration,
+    /// Max time between sending setup and receiving setupComplete.
+    pub setup_timeout: Duration,
+    /// A connection must stay up this long before the backoff resets.
+    pub healthy_after: Duration,
 }
 
 impl LiveConfig {
@@ -34,6 +40,9 @@ impl LiveConfig {
             echo_target: false,
             endpoint: LIVE_ENDPOINT.to_string(),
             backoff_base: Duration::from_secs(1),
+            io_timeout: Duration::from_secs(5),
+            setup_timeout: Duration::from_secs(10),
+            healthy_after: Duration::from_secs(30),
         }
     }
 }
@@ -82,8 +91,15 @@ pub fn spawn_live_translate(cfg: LiveConfig) -> LiveHandle {
 enum Exit {
     Shutdown,
     Auth(String),
-    Retry { resumption_rejected: bool },
+    Retry {
+        /// The resume handle we sent failed; never send it again.
+        drop_handle: bool,
+        /// The server does not understand `sessionResumption` at all.
+        disable_resumption: bool,
+    },
 }
+
+const RETRY: Exit = Exit::Retry { drop_handle: false, disable_resumption: false };
 
 fn backoff(base: Duration, attempt: u32) -> Duration {
     let steps = 1u32 << (attempt.saturating_sub(1)).min(5);
@@ -108,17 +124,25 @@ async fn run(
     let mut attempt: u32 = 0;
     emit(LiveEvent::Connection(ConnState::Connecting));
     loop {
-        let exit = connect_once(&cfg, &mut audio_rx, &emit, &mut shutdown_rx, &mut handle, use_resumption, &mut attempt).await;
+        let mut connected_at: Option<Instant> = None;
+        let exit = connect_once(&cfg, &mut audio_rx, &emit, &mut shutdown_rx, &mut handle, use_resumption, &mut connected_at).await;
+        // Only a connection that stayed up resets the backoff; a server that
+        // accepts setup and then drops us immediately must still back off.
+        if connected_at.is_some_and(|t| t.elapsed() >= cfg.healthy_after) {
+            attempt = 0;
+        }
         match exit {
             Exit::Shutdown => return,
             Exit::Auth(reason) => {
                 emit(LiveEvent::Connection(ConnState::Failed { reason, auth: true }));
                 return;
             }
-            Exit::Retry { resumption_rejected } => {
-                if resumption_rejected {
-                    use_resumption = false;
+            Exit::Retry { drop_handle, disable_resumption } => {
+                if drop_handle || disable_resumption {
                     handle = None;
+                }
+                if disable_resumption {
+                    use_resumption = false;
                 }
             }
         }
@@ -144,9 +168,11 @@ async fn connect_once(
     shutdown_rx: &mut oneshot::Receiver<()>,
     handle: &mut Option<String>,
     use_resumption: bool,
-    attempt: &mut u32,
+    connected_at: &mut Option<Instant>,
 ) -> Exit {
-    let retry = Exit::Retry { resumption_rejected: false };
+    let used_handle = use_resumption && handle.is_some();
+    // Any failure before setupComplete while resuming means the handle is suspect.
+    let early_fail = Exit::Retry { drop_handle: used_handle, disable_resumption: false };
     let mut req = match cfg.endpoint.as_str().into_client_request() {
         Ok(r) => r,
         Err(e) => return Exit::Auth(format!("endpoint tidak valid: {e}")),
@@ -156,39 +182,54 @@ async fn connect_once(
     };
     req.headers_mut().insert("x-goog-api-key", key);
 
+    let io = cfg.io_timeout;
     let ws = tokio::select! {
-        r = tokio_tungstenite::connect_async(req) => r,
+        r = tokio::time::timeout(io, tokio_tungstenite::connect_async(req)) => r,
         _ = &mut *shutdown_rx => return Exit::Shutdown,
     };
     let mut ws = match ws {
-        Ok((ws, _)) => ws,
-        Err(WsError::Http(resp)) if matches!(resp.status().as_u16(), 401 | 403) => {
+        Ok(Ok((ws, _))) => ws,
+        Ok(Err(WsError::Http(resp))) if matches!(resp.status().as_u16(), 401 | 403) => {
             return Exit::Auth(format!("HTTP {}", resp.status()));
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             tracing::warn!("gemini connect failed: {e}");
-            return retry;
+            return early_fail;
+        }
+        Err(_) => {
+            tracing::warn!("gemini connect timed out");
+            return early_fail;
         }
     };
 
     let resumption = use_resumption.then_some(handle.as_deref());
     let setup = setup_message_opts(&cfg.target_lang, cfg.echo_target, resumption);
-    if ws.send(Message::Text(setup.into())).await.is_err() {
-        return retry;
+    if !matches!(tokio::time::timeout(io, ws.send(Message::Text(setup.into()))).await, Ok(Ok(()))) {
+        return early_fail;
     }
 
     let mut ready = false;
+    let setup_deadline = tokio::time::sleep(cfg.setup_timeout);
+    tokio::pin!(setup_deadline);
     loop {
         tokio::select! {
             _ = &mut *shutdown_rx => {
-                let _ = ws.close(None).await;
+                let _ = tokio::time::timeout(io, ws.close(None)).await;
                 return Exit::Shutdown;
+            }
+            _ = &mut setup_deadline, if !ready => {
+                tracing::warn!("gemini setup timed out");
+                return early_fail;
             }
             chunk = audio_rx.recv() => {
                 let Some(chunk) = chunk else { return Exit::Shutdown };
                 // Before setupComplete, audio is dropped (stale-audio rule).
-                if ready && ws.send(Message::Text(audio_message(&chunk).into())).await.is_err() {
-                    return retry;
+                if ready {
+                    let sent = tokio::time::timeout(io, ws.send(Message::Text(audio_message(&chunk).into()))).await;
+                    if !matches!(sent, Ok(Ok(()))) {
+                        tracing::warn!("gemini send failed or stalled");
+                        return RETRY;
+                    }
                 }
             }
             msg = ws.next() => {
@@ -199,31 +240,43 @@ async fn connect_once(
                         let (code, reason) = frame
                             .map(|f| (f.code, f.reason.to_string()))
                             .unwrap_or((CloseCode::Normal, String::new()));
+                        tracing::info!("gemini closed: {code} {reason}");
+                        let lower = reason.to_ascii_lowercase();
+                        if lower.contains("api key") {
+                            return Exit::Auth(reason);
+                        }
+                        if !ready {
+                            if lower.contains("resumption") {
+                                return Exit::Retry { drop_handle: true, disable_resumption: true };
+                            }
+                            // A rejected resume handle must not look like a bad key.
+                            if used_handle {
+                                return early_fail;
+                            }
+                        }
                         if is_auth_close(code, &reason) {
                             return Exit::Auth(reason);
                         }
-                        let rejected = !ready && reason.to_ascii_lowercase().contains("resumption");
-                        tracing::info!("gemini closed: {code} {reason}");
-                        return Exit::Retry { resumption_rejected: rejected };
+                        return if ready { RETRY } else { early_fail };
                     }
                     Some(Ok(_)) => continue,
                     Some(Err(e)) => {
                         tracing::warn!("gemini socket error: {e}");
-                        return retry;
+                        return if ready { RETRY } else { early_fail };
                     }
-                    None => return retry,
+                    None => return if ready { RETRY } else { early_fail },
                 };
                 for ev in parse_server_message(&text) {
                     match &ev {
                         LiveEvent::SetupComplete => {
                             ready = true;
-                            *attempt = 0;
+                            *connected_at = Some(Instant::now());
                             emit(LiveEvent::Connection(ConnState::Connected));
                         }
                         LiveEvent::ResumptionHandle(h) => *handle = Some(h.clone()),
                         LiveEvent::GoAway => {
                             emit(ev);
-                            return retry;
+                            return RETRY;
                         }
                         _ => {}
                     }
