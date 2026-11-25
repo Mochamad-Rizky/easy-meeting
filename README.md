@@ -1,0 +1,85 @@
+# Easy Meeting
+
+Aplikasi desktop macOS untuk meeting lintas bahasa. Kamu bicara bahasa Indonesia (atau Inggris), dan peserta Zoom / Google Meet / Teams mendengar terjemahannya dalam bahasa mereka (misalnya Jepang). Terjemahannya memakai **Gemini 3.5 Live Translate**, dan subtitle tampil di overlay.
+
+> Status: **M1** (arah keluar via cloud). Subtitle untuk suara lawan bicara (M2) dan mode offline (M3–M4) belum ada. Lihat `docs/superpowers/specs/2026-11-25-easy-meeting-design.md`.
+
+## Persiapan (sekali saja)
+
+1. **Mic virtual**
+   ```bash
+   brew install blackhole-2ch
+   ```
+   Setelah install, "BlackHole 2ch" muncul di System Settings → Sound.
+2. **API key Gemini.** Buat di Google AI Studio, lalu tempel di panel **API key Gemini** di aplikasi. Key disimpan di macOS Keychain (`easy-meeting` / `gemini_api_key`). Kalau macOS menanyakan akses Keychain, pilih **Always Allow**.
+3. **Izin mikrofon.** Izinkan saat diminta. Kalau dijalankan lewat `npm run tauri dev`, izinnya melekat ke aplikasi Terminal yang kamu pakai.
+4. **Headphone.** Pakai headphone supaya suara lawan bicara dari speaker tidak tertangkap mic dan ikut diterjemahkan.
+
+## Menjalankan
+
+```bash
+npm install
+npm run tauri dev
+```
+
+Dua jendela akan terbuka:
+- **Easy Meeting** (panel kontrol)
+- **overlay** transparan di bawah layar (bisa digeser)
+
+### Di Zoom / Meet / Teams
+
+Pilih **BlackHole 2ch** sebagai **mikrofon**:
+- Zoom: Settings → Audio → Microphone
+- Google Meet: ⋮ → Settings → Audio → Microphone
+- Teams: Settings → Devices → Microphone
+
+### Di Easy Meeting
+
+1. Pilih **Bahasa saya** (Indonesia/Inggris) dan **Bahasa mereka** (Jepang/Inggris/Indonesia).
+2. Klik **Mulai**.
+3. Pilih mode:
+
+| Mode | Yang didengar peserta meeting |
+|---|---|
+| **Suara** | Hanya terjemahan dengan suara AI. Suara aslimu tidak dikirim. |
+| **Teks** | Suara aslimu. Terjemahan hanya tampil di layar, bisa kamu bacakan atau copy ke chat. |
+| **Mati** | Suara aslimu tanpa terjemahan. |
+
+Tanpa BlackHole, hanya mode **Teks** yang tersedia, dan Zoom tetap memakai mic fisikmu.
+
+## Hotkey global
+
+| Tombol | Aksi |
+|---|---|
+| ⌃⌥1 / ⌃⌥2 / ⌃⌥3 | Mode Mati / Teks / Suara |
+| ⌃⌥M | Bisu (tidak ada yang dikirim) |
+| ⌃⌥X | Batalkan suara terjemahan yang sedang diputar |
+| ⌃⌥L | Ganti bahasa saya: Indonesia ↔ Inggris |
+
+Tidak pakai ⌘⇧, karena ⌘⇧3/4/5 sudah dipakai macOS untuk screenshot.
+
+## Transkrip
+
+Panel **Transkrip** menyimpan seluruh percakapan sesi itu. Tombol **Export .md** menyimpan transkrip ke `~/Documents/Easy Meeting/transkrip-<waktu>.md`.
+
+## Pengembangan
+
+```bash
+cargo test --workspace                     # unit + mock WebSocket tests
+cargo clippy --workspace --all-targets -- -D warnings
+npm test                                    # vitest (UI helpers)
+cargo test -p em-core --test live_translate_smoke -- --ignored --nocapture   # memanggil Gemini asli
+```
+
+Struktur:
+- `crates/em-core`: logika inti tanpa perangkat (PCM, resampler, protokol dan sesi Gemini Live, router mode, mixer, transkrip, Keychain).
+- `src-tauri`: perangkat audio (cpal), command Tauri, hotkey, jendela.
+- `ui/`: React + TypeScript (panel kontrol dan overlay).
+
+## Batasan yang diketahui (M1)
+
+- **Hanya cloud**, jadi butuh internet. Mode offline direncanakan di M3–M4.
+- **Model masih preview.** Hasil terjemahan dan tingkat kesopanannya bisa berubah-ubah antar sesi. Kemiripan dengan suaramu juga tidak selalu konsisten.
+- **Jeda.** Di smoke test, audio Jepang pertama muncul sekitar **3,0 detik** sejak mulai bicara. Pengukuran end-to-end lewat Zoom belum dilakukan.
+- **Biaya.** Sekitar $0,037 per menit menurut sumber pihak ketiga (belum dicek di halaman harga resmi Google).
+- **Subtitle hanya untuk ucapanmu.** Subtitle untuk suara lawan bicara datang di M2.

@@ -21,6 +21,7 @@ async fn listener() -> (TcpListener, String) {
 }
 
 /// Accept one connection, returning the socket and the `x-goog-api-key` header.
+#[allow(clippy::result_large_err)] // signature fixed by tungstenite's handshake callback
 async fn accept(l: &TcpListener) -> (Ws, Option<String>) {
     let (tcp, _) = l.accept().await.unwrap();
     let key = Arc::new(Mutex::new(None));
