@@ -51,6 +51,20 @@ Selama aplikasi terbuka dan BlackHole terpasang, mic kamu **selalu diteruskan** 
 
 Jangan jadikan BlackHole sebagai **input** suara sistem macOS. Aplikasi menolaknya, karena kalau tidak, aplikasi akan menerjemahkan suaranya sendiri.
 
+## Suara saya (voice clone offline)
+
+Terjemahan bisa diucapkan dengan **suaramu sendiri**. Clone suara berjalan sepenuhnya di Mac memakai Qwen3-TTS 0.6B (MLX), dan rekaman suaramu tidak pernah keluar dari Mac.
+
+1. Pastikan `uv` terpasang (`brew install uv`).
+2. Di kartu **Suara saya**, klik **Aktifkan mesin suara**. Pertama kali, aplikasi mengunduh sekitar 4 GB (model ±3,7 GB + Python ±0,5 GB). Setelah itu cukup beberapa detik.
+3. Klik **Rekam suara**, baca naskah yang tampil (10–25 detik, di ruangan tenang), lalu klik **Selesai**. Naskah bahasa Inggris memberi hasil paling mirip.
+4. Klik **Dengarkan contoh** untuk mendengar hasilnya di speaker atau headphone.
+5. Pilih **Suara saya**. Overlay akan menampilkan "🎙 suara saya".
+
+Cara kerjanya: Gemini tetap menerjemahkan secara simultan. Teks terjemahannya lalu diucapkan per kalimat oleh model lokal (setelah pemanasan sekitar 0,2 detik sampai suara pertama). Jedanya bertambah kira-kira satu kalimat dibanding suara Gemini. Kalau mesin suara belum siap atau berhenti, aplikasi otomatis kembali ke suara Gemini.
+
+Rekaman disimpan di `~/Library/Application Support/dev.easymeeting.app/voice/`. Kalau mesin suara gagal, lihat log di `sidecar.log` di folder yang sama.
+
 ## Hotkey global
 
 | Tombol | Aksi |

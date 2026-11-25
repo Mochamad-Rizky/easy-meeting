@@ -16,6 +16,7 @@ import {
 } from "./lib/api";
 import { toMarkdown } from "./lib/transcript";
 import { useStatus } from "./lib/useStatus";
+import VoiceCard from "./VoiceCard";
 import { useTranscript } from "./lib/useTranscript";
 
 const MY_LANGS: Lang[] = ["id", "en"];
@@ -151,6 +152,8 @@ export default function ControlPanel() {
           {status.mode === "off" && "Suara asli Anda diteruskan tanpa terjemahan."}
         </p>
       </section>
+
+      <VoiceCard status={status} setStatus={setStatus} onError={setError} />
 
       <section className="card">
         <h2>Perangkat</h2>

@@ -11,6 +11,21 @@ export type SessionState =
   | { state: "reconnecting"; attempt: number }
   | { state: "failed"; reason: string };
 
+export type VoiceSource = "gemini" | "clone";
+export type VoiceEngineState =
+  | { state: "off" }
+  | { state: "starting" }
+  | { state: "needsVoice" }
+  | { state: "ready" }
+  | { state: "failed"; reason: string };
+
+export interface VoiceSummary {
+  source: VoiceSource;
+  engine: VoiceEngineState;
+  enrolled: boolean;
+  recording: boolean;
+}
+
 export interface AppStatus {
   hasApiKey: boolean;
   apiKeyMasked: string | null;
@@ -23,6 +38,7 @@ export interface AppStatus {
   myLang: Lang;
   theirLang: Lang;
   lastError: string | null;
+  voice: VoiceSummary;
 }
 
 export interface TranscriptLine {
@@ -54,3 +70,10 @@ export const exportTranscript = (markdown: string) => invoke<string>("export_tra
 export const LANG_LABEL: Record<Lang, string> = { id: "Indonesia", en: "Inggris", ja: "Jepang" };
 export const LANG_FLAG: Record<Lang, string> = { id: "🇮🇩", en: "🇬🇧", ja: "🇯🇵" };
 export const MODE_LABEL: Record<OutgoingMode, string> = { off: "Mati", text: "Teks", voice: "Suara" };
+
+export const startVoiceEngine = () => invoke<AppStatus>("start_voice_engine");
+export const setVoiceSource = (source: VoiceSource) => invoke<AppStatus>("set_voice_source", { source });
+export const startVoiceRecording = () => invoke<AppStatus>("start_voice_recording");
+export const cancelVoiceRecording = () => invoke<AppStatus>("cancel_voice_recording");
+export const stopVoiceRecording = (script: string) => invoke<number>("stop_voice_recording", { script });
+export const testVoice = (text: string, lang: Lang) => invoke<void>("test_voice", { text, lang });

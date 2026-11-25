@@ -239,6 +239,24 @@ mod tests {
     }
 
     #[test]
+    fn sidecar_dir_points_at_server() {
+        assert!(sidecar_dir().join("server.py").is_file(), "{:?}", sidecar_dir());
+    }
+
+    #[test]
+    fn save_reference_rejects_short_and_writes_24k() {
+        let dir = std::env::temp_dir().join(format!("em-voice-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(save_reference(&dir, &vec![0.1; 48_000 * 3], 48_000, "x").is_err());
+        let secs = save_reference(&dir, &vec![0.1; 48_000 * 8], 48_000, " hello ").unwrap();
+        assert!((secs - 8.0).abs() < 0.3, "{secs}");
+        let (wav, txt) = reference_paths(&dir);
+        assert_eq!(hound::WavReader::open(&wav).unwrap().spec().sample_rate, 24_000);
+        assert_eq!(std::fs::read_to_string(&txt).unwrap(), "hello");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn parses_ready_line() {
         assert_eq!(parse_ready_line("READY 50211"), Some(50211));
         assert_eq!(parse_ready_line("Loaded speech tokenizer from x"), None);

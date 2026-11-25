@@ -60,6 +60,7 @@ export function OverlayView({ status, lines }: { status: AppStatus; lines: Trans
         </span>
         <span className="sep">·</span>
         <span>{MODE_LABEL[status.mode]}</span>
+        {status.voice.source === "clone" && status.voice.engine.state === "ready" && <span>· 🎙 suara saya</span>}
         {status.muted && <span className="badge">Bisu</span>}
       </div>
     </div>
