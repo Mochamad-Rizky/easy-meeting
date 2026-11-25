@@ -214,3 +214,21 @@ Tiap milestone harus bisa dipakai sendiri di meeting sungguhan.
 - State management frontend.
 - Protokol IPC sidecar Python dan bundling model.
 - Struktur workspace Cargo.
+
+## 11. Addendum (2026-11-26) — Voice clone offline (dipercepat dari M6)
+
+**Keputusan pemilik:** jalur B (offline). Akun Gemini masih Free Tier → `POST /v1beta/voices` ditolak 403 ("requires Paid Quota Tier 1"), jadi Gemini TTS clone (jalur A) ditunda.
+
+**Spike (Mac M4 Max):**
+| Model | Audio pertama (warm) | Waktu buat ~4 dtk audio | Catatan |
+|---|---|---|---|
+| CosyVoice 2 (PyTorch, CPU/MPS) | 5,8–10 dtk | 20–26 dtk | Lebih lambat dari realtime, durasi output ngelantur → **ditolak** |
+| **Qwen3-TTS 0.6B Base 8-bit (mlx-audio)** | **0,18 dtk** | **~1,1 dtk** | Ja/En didukung, clone dari audio + transkripnya. ~3,7 GB model + ~0,5 GB env → **dipilih** |
+
+**Alur:** Gemini Live Translate tetap menerjemahkan (simultan). Bila *sumber suara* = "Suara saya", audio Gemini dibuang; `outputTranscription` dikumpulkan per kalimat (。．！？.!? / turnComplete / jeda 600 ms) → sidecar Qwen3-TTS (lokal) → PCM 24 kHz → mixer → BlackHole. Jika sidecar belum siap/gagal → otomatis pakai audio Gemini + peringatan.
+
+**Sidecar:** `sidecar/voice/` (uv, Python 3.12, mlx-audio). HTTP lokal `127.0.0.1:<port acak>`, satu permintaan sekaligus. `GET /health`, `POST /voice {wav_path, ref_text}`, `POST /tts {text, lang}` → body PCM16 LE mono 24 kHz di-stream. Dijalankan aplikasi saat dibutuhkan, dimatikan saat aplikasi keluar.
+
+**Enrollment:** halaman "Suara Saya" merekam ±10–15 dtk membaca naskah (default Inggris — bahasa yang didukung model; opsi Indonesia), disimpan `~/Library/Application Support/dev.easymeeting.app/voice/reference.wav` + `reference.txt`. Data suara tidak pernah keluar dari Mac.
+
+**Cancel:** ⌃⌥X / mute / keluar dari Voice juga membuang antrean kalimat clone dan menghentikan sintesis yang sedang berjalan.
