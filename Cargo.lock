@@ -886,6 +886,7 @@ dependencies = [
  "anyhow",
  "cpal",
  "em-core",
+ "hound",
  "parking_lot",
  "serde",
  "serde_json",

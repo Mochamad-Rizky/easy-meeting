@@ -26,7 +26,13 @@ pub struct AudioEngine {
     pub out_hz: u32,
     pub blackhole: bool,
     pub gemini: GeminiSlot,
+    /// When Some, mic audio (mono, `mic_hz`) is also collected for voice enrollment.
+    pub recorder: Arc<Mutex<Option<Vec<f32>>>>,
+    pub mic_hz: u32,
 }
+
+/// Enrollment recordings stop growing past this many seconds.
+const MAX_RECORD_SECS: u32 = 35;
 
 impl AudioEngine {
     /// Must be called inside the async runtime.
@@ -36,9 +42,10 @@ impl AudioEngine {
         let audio = start_audio(mic_tx, err_tx)?;
         router.lock().blackhole_available = audio.blackhole;
         let gemini: GeminiSlot = Arc::new(Mutex::new(None));
+        let recorder: Arc<Mutex<Option<Vec<f32>>>> = Arc::new(Mutex::new(None));
 
         // Mic → passthrough and/or Gemini, per the router.
-        let (mixer, slot, r) = (audio.mixer.clone(), gemini.clone(), router.clone());
+        let (mixer, slot, r, rec) = (audio.mixer.clone(), gemini.clone(), router.clone(), recorder.clone());
         let (mic_hz, out_hz) = (audio.mic_hz, audio.out_hz);
         tauri::async_runtime::spawn(async move {
             let (Ok(mut to_gemini), Ok(mut to_out)) =
@@ -47,7 +54,13 @@ impl AudioEngine {
                 return;
             };
             let mut chunker = Chunker::new(CHUNK_SAMPLES);
+            let max_rec = (mic_hz * MAX_RECORD_SECS) as usize;
             while let Some(block) = mic_rx.recv().await {
+                if let Some(buf) = rec.lock().as_mut() {
+                    if buf.len() < max_rec {
+                        buf.extend_from_slice(&block);
+                    }
+                }
                 let routing = r.lock().decide();
                 let (out, gem) = route_mic_block(routing, &block);
                 if let Some(o) = out {
@@ -84,7 +97,15 @@ impl AudioEngine {
             }
         });
 
-        Ok(Self { streams: audio.streams, mixer: audio.mixer, out_hz: audio.out_hz, blackhole: audio.blackhole, gemini })
+        Ok(Self {
+            streams: audio.streams,
+            mixer: audio.mixer,
+            out_hz: audio.out_hz,
+            blackhole: audio.blackhole,
+            gemini,
+            recorder,
+            mic_hz: audio.mic_hz,
+        })
     }
 
     pub fn stop(self) {

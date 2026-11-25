@@ -20,6 +20,11 @@ impl PlaybackGate {
         *self.discarding.lock() = Some(now);
     }
 
+    /// True while the rest of a cancelled utterance is still being dropped.
+    pub fn discarding(&self, now: Instant) -> bool {
+        matches!(*self.discarding.lock(), Some(last) if now.duration_since(last) < CANCEL_GAP)
+    }
+
     /// Returns false for audio that belongs to a cancelled utterance.
     pub fn admit(&self, ev: &LiveEvent, now: Instant) -> bool {
         let mut d = self.discarding.lock();
@@ -78,6 +83,19 @@ mod tests {
         assert!(!g.admit(&audio(), t + Duration::from_millis(300)));
         // a new utterance starts after a pause in the audio stream
         assert!(g.admit(&audio(), t + Duration::from_millis(300) + CANCEL_GAP));
+    }
+
+    #[test]
+    fn reports_discarding_state() {
+        let g = PlaybackGate::default();
+        let t = Instant::now();
+        assert!(!g.discarding(t));
+        g.cancel(t);
+        assert!(g.discarding(t + Duration::from_millis(100)));
+        assert!(!g.discarding(t + CANCEL_GAP));
+        g.cancel(t);
+        g.admit(&LiveEvent::TurnComplete, t);
+        assert!(!g.discarding(t));
     }
 
     #[test]

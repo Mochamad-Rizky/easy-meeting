@@ -4,6 +4,7 @@ mod engine;
 mod outgoing;
 mod shortcuts;
 mod state;
+mod voice;
 
 use em_core::secrets::KeychainSecret;
 use tauri::{LogicalPosition, Manager};
@@ -53,7 +54,19 @@ pub fn run() {
             commands::cancel_playback,
             commands::toggle_my_lang,
             commands::export_transcript,
+            commands::start_voice_engine,
+            commands::set_voice_source,
+            commands::start_voice_recording,
+            commands::cancel_voice_recording,
+            commands::stop_voice_recording,
+            commands::test_voice,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Easy Meeting");
+        .build(tauri::generate_context!())
+        .expect("error while building Easy Meeting")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                // Never leave the Python voice sidecar running after the app quits.
+                app.state::<AppState>().voice.lock().kill();
+            }
+        });
 }

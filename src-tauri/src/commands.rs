@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::outgoing::{OutgoingSession, SessionConfig};
 use crate::state::{AppState, RuntimeStatus, SessionState};
+use crate::voice::{self, VoiceSource, VoiceSummary};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,9 +23,15 @@ pub struct AppStatus {
     pub my_lang: String,
     pub their_lang: String,
     pub last_error: Option<String>,
+    pub voice: VoiceSummary,
 }
 
-pub fn build_status(secret: &dyn SecretStore, rt: &RuntimeStatus, router: &OutgoingRouter) -> AppStatus {
+pub fn build_status(
+    secret: &dyn SecretStore,
+    rt: &RuntimeStatus,
+    router: &OutgoingRouter,
+    voice: &VoiceSummary,
+) -> AppStatus {
     let (key, key_error) = match secret.get() {
         Ok(k) => (k, None),
         Err(e) => (None, Some(format!("Gagal membaca Keychain: {e}"))),
@@ -41,13 +48,15 @@ pub fn build_status(secret: &dyn SecretStore, rt: &RuntimeStatus, router: &Outgo
         my_lang: router.my_lang.clone(),
         their_lang: router.their_lang.clone(),
         last_error: rt.last_error.clone().or(key_error),
+        voice: voice.clone(),
     }
 }
 
 pub fn current_status(state: &AppState) -> AppStatus {
     let rt = state.runtime.lock().clone();
     let router = state.router.lock().clone();
-    build_status(&state.secret, &rt, &router)
+    let voice = state.voice.lock().summary();
+    build_status(&state.secret, &rt, &router, &voice)
 }
 
 /// Snapshot the status and broadcast it to every window.
@@ -171,6 +180,99 @@ pub fn toggle_my_lang(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
     publish(&app, &state)
 }
 
+#[tauri::command]
+pub fn start_voice_engine(app: AppHandle, state: State<'_, AppState>) -> Result<AppStatus, String> {
+    voice::start_engine(&app, &state.voice)?;
+    Ok(publish(&app, &state))
+}
+
+#[tauri::command]
+pub fn set_voice_source(app: AppHandle, state: State<'_, AppState>, source: VoiceSource) -> Result<AppStatus, String> {
+    state.voice.lock().source = source;
+    if source == VoiceSource::Clone {
+        voice::start_engine(&app, &state.voice)?;
+    }
+    // Switching voices mid-utterance: drop what is queued in the old voice.
+    state.cancel_translation();
+    Ok(publish(&app, &state))
+}
+
+#[tauri::command]
+pub fn start_voice_recording(app: AppHandle, state: State<'_, AppState>) -> Result<AppStatus, String> {
+    state.ensure_engine(&app).map_err(|e| format!("Gagal membuka mikrofon: {e}"))?;
+    if let Some(e) = state.engine.lock().as_ref() {
+        *e.recorder.lock() = Some(Vec::new());
+    }
+    state.voice.lock().recording = true;
+    Ok(publish(&app, &state))
+}
+
+#[tauri::command]
+pub fn cancel_voice_recording(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
+    if let Some(e) = state.engine.lock().as_ref() {
+        *e.recorder.lock() = None;
+    }
+    state.voice.lock().recording = false;
+    publish(&app, &state)
+}
+
+/// Save the recording as the reference voice; returns its length in seconds.
+#[tauri::command]
+pub async fn stop_voice_recording(app: AppHandle, state: State<'_, AppState>, script: String) -> Result<f32, String> {
+    let (samples, mic_hz) = {
+        let engine = state.engine.lock();
+        let e = engine.as_ref().ok_or("Mikrofon belum aktif")?;
+        let samples = e.recorder.lock().take().unwrap_or_default();
+        (samples, e.mic_hz)
+    };
+    state.voice.lock().recording = false;
+    let dir = voice::voice_dir(&app).map_err(|e| e.to_string())?;
+    let saved = voice::save_reference(&dir, &samples, mic_hz, &script).map_err(|e| e.to_string());
+    let seconds = match saved {
+        Ok(s) => s,
+        Err(e) => {
+            publish(&app, &state);
+            return Err(e);
+        }
+    };
+    let client = {
+        let mut v = state.voice.lock();
+        v.enrolled = true;
+        v.client.clone()
+    };
+    publish(&app, &state);
+    if let Some(c) = client {
+        let (wav, _) = voice::reference_paths(&dir);
+        c.set_voice(&wav, &script).await.map_err(|e| format!("Mesin suara menolak rekaman: {e}"))?;
+        state.voice.lock().engine = voice::VoiceEngineState::Ready;
+        publish(&app, &state);
+    }
+    Ok(seconds)
+}
+
+/// Speak `text` with the cloned voice on the Mac's speakers (not into the meeting).
+#[tauri::command]
+pub async fn test_voice(state: State<'_, AppState>, text: String, lang: String) -> Result<(), String> {
+    let client = state.voice.lock().client.clone().ok_or("Mesin suara belum siap")?;
+    let mut pcm: Vec<i16> = Vec::new();
+    client
+        .synthesize(&text, &lang, |c| {
+            pcm.extend(c);
+            true
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    let path = std::env::temp_dir().join("easy-meeting-voice-test.wav");
+    let spec = hound::WavSpec { channels: 1, sample_rate: 24_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let mut w = hound::WavWriter::create(&path, spec).map_err(|e| e.to_string())?;
+    for s in pcm {
+        w.write_sample(s).map_err(|e| e.to_string())?;
+    }
+    w.finalize().map_err(|e| e.to_string())?;
+    std::process::Command::new("afplay").arg(&path).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub fn transcript_file_name(unix_secs: u64) -> String {
     format!("transkrip-{unix_secs}.md")
 }
@@ -208,7 +310,7 @@ mod tests {
     fn status_masks_key() {
         let s = MemorySecret::default();
         s.set("FAKEKEY1234567890xyz").unwrap();
-        let st = build_status(&s, &RuntimeStatus::default(), &router());
+        let st = build_status(&s, &RuntimeStatus::default(), &router(), &VoiceSummary::default());
         assert!(st.has_api_key);
         assert_eq!(st.api_key_masked.as_deref(), Some("FAKEKE…xyz"));
         let json = serde_json::to_string(&st).unwrap();
@@ -225,7 +327,7 @@ mod tests {
 
     #[test]
     fn status_without_key() {
-        let st = build_status(&MemorySecret::default(), &RuntimeStatus::default(), &router());
+        let st = build_status(&MemorySecret::default(), &RuntimeStatus::default(), &router(), &VoiceSummary::default());
         assert!(!st.has_api_key);
         assert_eq!(st.api_key_masked, None);
     }

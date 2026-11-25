@@ -72,6 +72,10 @@ pub struct AppState {
     pub engine: Mutex<Option<crate::engine::AudioEngine>>,
     /// Drops the rest of a cancelled translated utterance.
     pub gate: Arc<em_core::playback::PlaybackGate>,
+    /// Voice-clone engine and the user's chosen voice source.
+    pub voice: Mutex<crate::voice::VoiceRuntime>,
+    /// Clone speech queue of the running session.
+    pub clone_queue: Mutex<Option<em_core::voice::queue::CloneQueue>>,
 }
 
 impl AppState {
@@ -89,6 +93,9 @@ impl AppState {
     /// Stop translated audio now and drop the rest of the utterance still streaming in.
     pub fn cancel_translation(&self) {
         self.gate.cancel(std::time::Instant::now());
+        if let Some(q) = self.clone_queue.lock().as_ref() {
+            q.cancel();
+        }
         if let Some(e) = self.engine.lock().as_ref() {
             e.mixer.cancel_translation();
         }
@@ -126,6 +133,8 @@ impl AppState {
             session: tokio::sync::Mutex::new(None),
             engine: Mutex::new(None),
             gate: Arc::new(em_core::playback::PlaybackGate::default()),
+            voice: Mutex::new(crate::voice::VoiceRuntime::default()),
+            clone_queue: Mutex::new(None),
         }
     }
 }

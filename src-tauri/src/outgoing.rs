@@ -11,6 +11,8 @@ use em_core::gemini::{spawn_live_translate, ConnState, LiveConfig, LiveEvent};
 use em_core::playback::PlaybackGate;
 use em_core::router::{OutgoingRouter, Routing};
 use em_core::transcript::{Direction, TranscriptBuilder};
+use em_core::voice::queue::CloneQueue;
+use em_core::voice::sentence::SentenceBuffer;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -19,6 +21,7 @@ use tokio::sync::oneshot;
 use crate::commands::publish;
 use crate::engine::{AudioEngine, GeminiSlot};
 use crate::state::{AppState, SessionState};
+use crate::voice::{choose_audio_source, AudioSource};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +53,8 @@ pub struct OutgoingSession {
     slot: GeminiSlot,
     stop_tx: oneshot::Sender<()>,
     events_task: tauri::async_runtime::JoinHandle<()>,
+    clone_audio_task: tauri::async_runtime::JoinHandle<()>,
+    app: AppHandle,
 }
 
 impl OutgoingSession {
@@ -67,9 +72,39 @@ impl OutgoingSession {
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
         let mixer: OutputMixer = engine.mixer.clone();
         let out_hz = engine.out_hz;
+
+        // Clone speech (PCM16 24 kHz) → BlackHole, under the same routing as Gemini audio.
+        let (clone_tx, mut clone_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<i16>>();
+        let (m2, r2) = (mixer.clone(), router.clone());
+        let clone_audio_task = tauri::async_runtime::spawn(async move {
+            let Ok(mut to_out) = StreamResampler::new(GEMINI_OUT_HZ, out_hz) else { return };
+            while let Some(pcm) = clone_rx.recv().await {
+                if r2.lock().decide().translation_to_output {
+                    m2.push_translation(&to_out.process(&i16_to_f32(&pcm)));
+                }
+            }
+        });
+
+        let their_lang = cfg.their_lang.clone();
+        let session_app = app.clone();
         let events_task = tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
             let mut builder = TranscriptBuilder::new(Direction::Me);
+            let mut sentences = SentenceBuffer::new();
+            // Speak a finished sentence with the cloned voice, creating the queue lazily
+            // (the voice engine may become ready mid-session).
+            let speak = |sentence: String| {
+                let client = state.voice.lock().client.clone();
+                let mut q = state.clone_queue.lock();
+                if q.is_none() {
+                    if let Some(c) = client {
+                        *q = Some(CloneQueue::spawn(c, their_lang.clone(), clone_tx.clone()));
+                    }
+                }
+                if let Some(q) = q.as_ref() {
+                    q.say(sentence);
+                }
+            };
             let mut tick = tokio::time::interval(Duration::from_millis(250));
             let Ok(mut to_out) = StreamResampler::new(GEMINI_OUT_HZ, out_hz) else { return };
             loop {
@@ -79,16 +114,44 @@ impl OutgoingSession {
                         break;
                     }
                     _ = tick.tick() => {
-                        if let Some(line) = builder.tick(Instant::now()) {
+                        let now = Instant::now();
+                        if let Some(line) = builder.tick(now) {
                             let _ = app.emit("transcript", &line);
+                        }
+                        if let Some(s) = sentences.tick(now) {
+                            if !gate.discarding(now) && audio_source(&state) == AudioSource::Clone {
+                                speak(s);
+                            }
                         }
                     }
                     ev = live.events_rx.recv() => {
                         let Some(ev) = ev else { break };
-                        let admitted = gate.admit(&ev, Instant::now());
+                        let now = Instant::now();
+                        let admitted = gate.admit(&ev, now);
+                        let source = audio_source(&state);
+                        if source == AudioSource::Clone && !gate.discarding(now) {
+                            match &ev {
+                                LiveEvent::OutputTranscript { text, .. } => {
+                                    for s in sentences.push(text, now) {
+                                        speak(s);
+                                    }
+                                }
+                                LiveEvent::TurnComplete => {
+                                    if let Some(s) = sentences.flush() {
+                                        speak(s);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        } else if gate.discarding(now) {
+                            sentences = SentenceBuffer::new();
+                        }
                         match &ev {
                             LiveEvent::Audio(pcm) => {
-                                if admitted && router.lock().decide().translation_to_output {
+                                if source == AudioSource::Gemini
+                                    && admitted
+                                    && router.lock().decide().translation_to_output
+                                {
                                     mixer.push_translation(&to_out.process(&i16_to_f32(pcm)));
                                 }
                             }
@@ -115,14 +178,24 @@ impl OutgoingSession {
             }
         });
 
-        Self { slot: engine.gemini.clone(), stop_tx, events_task }
+        Self { slot: engine.gemini.clone(), stop_tx, events_task, clone_audio_task, app: session_app }
     }
 
     pub async fn stop(self) {
         *self.slot.lock() = None;
         let _ = self.stop_tx.send(());
         let _ = self.events_task.await;
+        let state = self.app.state::<AppState>();
+        if let Some(q) = state.clone_queue.lock().take() {
+            q.cancel();
+        }
+        self.clone_audio_task.abort();
     }
+}
+
+fn audio_source(state: &AppState) -> AudioSource {
+    let v = state.voice.lock();
+    choose_audio_source(v.source, v.engine_ready())
 }
 
 #[cfg(test)]
