@@ -1,4 +1,5 @@
 pub mod chunker;
+pub mod mixer;
 pub mod pcm;
 pub mod resample;
 

@@ -166,6 +166,7 @@ dependencies = [
  "base64",
  "futures-util",
  "hound",
+ "parking_lot",
  "rubato",
  "rustls",
  "serde",
