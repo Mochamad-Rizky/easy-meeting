@@ -98,34 +98,30 @@ pub async fn start_session(
     if let Some(old) = slot.take() {
         old.stop().await;
     }
-    state.apply_probe(&crate::audio_io::probe());
+    if let Err(e) = state.ensure_engine(&app) {
+        let msg = format!("Gagal membuka audio: {e}");
+        state.runtime.lock().last_error = Some(msg.clone());
+        publish(&app, &state);
+        return Err(msg);
+    }
     {
         let mut r = state.router.lock();
         r.my_lang = cfg.my_lang.clone();
         r.their_lang = cfg.their_lang.clone();
+        r.session_active = true;
     }
     {
         let mut rt = state.runtime.lock();
         rt.session = SessionState::Connecting;
         rt.last_error = None;
     }
-    publish(&app, &state);
-    match OutgoingSession::start(app.clone(), cfg, state.router.clone(), key).await {
-        Ok(sess) => {
-            *state.mixer.lock() = Some(sess.mixer.clone());
-            *slot = Some(sess);
-            Ok(publish(&app, &state))
-        }
-        Err(e) => {
-            {
-                let mut rt = state.runtime.lock();
-                rt.session = SessionState::Idle;
-                rt.last_error = Some(format!("Gagal memulai: {e}"));
-            }
-            publish(&app, &state);
-            Err(format!("Gagal memulai: {e}"))
-        }
-    }
+    let sess = {
+        let engine = state.engine.lock();
+        let engine = engine.as_ref().expect("engine started above");
+        OutgoingSession::start(app.clone(), cfg, state.router.clone(), key, engine, state.gate.clone())
+    };
+    *slot = Some(sess);
+    Ok(publish(&app, &state))
 }
 
 #[tauri::command]
@@ -133,7 +129,8 @@ pub async fn stop_session(app: AppHandle, state: State<'_, AppState>) -> Result<
     if let Some(sess) = state.session.lock().await.take() {
         sess.stop().await;
     }
-    *state.mixer.lock() = None;
+    state.router.lock().session_active = false;
+    state.cancel_translation();
     state.runtime.lock().session = SessionState::Idle;
     Ok(publish(&app, &state))
 }
@@ -204,7 +201,7 @@ mod tests {
     use em_core::secrets::{MemorySecret, SecretStore};
 
     fn router() -> OutgoingRouter {
-        OutgoingRouter { mode: OutgoingMode::Voice, muted: false, my_lang: "id".into(), their_lang: "ja".into(), blackhole_available: true }
+        OutgoingRouter { mode: OutgoingMode::Voice, muted: false, my_lang: "id".into(), their_lang: "ja".into(), blackhole_available: true, session_active: true }
     }
 
     #[test]

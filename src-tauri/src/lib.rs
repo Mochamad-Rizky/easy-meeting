@@ -1,5 +1,6 @@
 mod audio_io;
 mod commands;
+mod engine;
 mod outgoing;
 mod shortcuts;
 mod state;
@@ -26,7 +27,16 @@ pub fn run() {
         .manage(AppState::new(Box::new(KeychainSecret::gemini())))
         .setup(|app| {
             position_overlay(app);
-            app.state::<AppState>().apply_probe(&audio_io::probe());
+            let state = app.state::<AppState>();
+            state.apply_probe(&audio_io::probe());
+            // With BlackHole present, start passthrough right away so a meeting
+            // that already uses the virtual mic hears the user before any session.
+            let blackhole_found = state.runtime.lock().blackhole_found;
+            if blackhole_found {
+                if let Err(e) = state.ensure_engine(app.handle()) {
+                    state.runtime.lock().last_error = Some(format!("Gagal membuka audio: {e}"));
+                }
+            }
             if let Err(e) = app.global_shortcut().register_multiple(shortcuts::SHORTCUTS) {
                 tracing::warn!("global shortcuts unavailable: {e}");
             }

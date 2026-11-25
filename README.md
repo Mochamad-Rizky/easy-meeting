@@ -53,7 +53,7 @@ Tanpa BlackHole, hanya mode **Teks** yang tersedia, dan Zoom tetap memakai mic f
 |---|---|
 | ⌃⌥1 / ⌃⌥2 / ⌃⌥3 | Mode Mati / Teks / Suara |
 | ⌃⌥M | Bisu (tidak ada yang dikirim) |
-| ⌃⌥X | Batalkan suara terjemahan yang sedang diputar |
+| ⌃⌥X | Batalkan suara terjemahan yang sedang diputar (sisa kalimat itu juga dibuang) |
 | ⌃⌥L | Ganti bahasa saya: Indonesia ↔ Inggris |
 
 Tidak pakai ⌘⇧, karena ⌘⇧3/4/5 sudah dipakai macOS untuk screenshot.

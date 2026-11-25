@@ -68,8 +68,10 @@ pub struct AppState {
     pub runtime: Mutex<RuntimeStatus>,
     pub router: Arc<Mutex<OutgoingRouter>>,
     pub session: tokio::sync::Mutex<Option<crate::outgoing::OutgoingSession>>,
-    /// Mixer of the running session, for instant cancel from sync commands.
-    pub mixer: Mutex<Option<em_core::audio::mixer::OutputMixer>>,
+    /// Persistent audio (mic + BlackHole); outlives sessions for passthrough.
+    pub engine: Mutex<Option<crate::engine::AudioEngine>>,
+    /// Drops the rest of a cancelled translated utterance.
+    pub gate: Arc<em_core::playback::PlaybackGate>,
 }
 
 impl AppState {
@@ -84,10 +86,29 @@ impl AppState {
         self.router.lock().blackhole_available = p.blackhole_found;
     }
 
+    /// Stop translated audio now and drop the rest of the utterance still streaming in.
     pub fn cancel_translation(&self) {
-        if let Some(m) = self.mixer.lock().as_ref() {
-            m.cancel_translation();
+        self.gate.cancel(std::time::Instant::now());
+        if let Some(e) = self.engine.lock().as_ref() {
+            e.mixer.cancel_translation();
         }
+    }
+
+    /// Start the audio engine if needed, or restart it when BlackHole appeared since.
+    pub fn ensure_engine(&self, app: &tauri::AppHandle) -> anyhow::Result<()> {
+        let probe = crate::audio_io::probe();
+        self.apply_probe(&probe);
+        let mut slot = self.engine.lock();
+        let stale = slot.as_ref().is_some_and(|e| !e.blackhole && probe.blackhole_found);
+        if stale {
+            if let Some(old) = slot.take() {
+                old.stop();
+            }
+        }
+        if slot.is_none() {
+            *slot = Some(crate::engine::AudioEngine::start(app.clone(), self.router.clone())?);
+        }
+        Ok(())
     }
 
     pub fn new(secret: Box<dyn SecretStore>) -> Self {
@@ -100,9 +121,11 @@ impl AppState {
                 my_lang: "id".into(),
                 their_lang: "ja".into(),
                 blackhole_available: false,
+                session_active: false,
             })),
             session: tokio::sync::Mutex::new(None),
-            mixer: Mutex::new(None),
+            engine: Mutex::new(None),
+            gate: Arc::new(em_core::playback::PlaybackGate::default()),
         }
     }
 }

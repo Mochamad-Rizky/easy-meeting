@@ -32,6 +32,12 @@ pub fn default_input() -> anyhow::Result<cpal::Device> {
         .ok_or_else(|| anyhow::anyhow!("Mikrofon tidak ditemukan"))
 }
 
+/// Virtual devices (BlackHole) must never be used as the mic: the app would
+/// re-translate its own output into the meeting.
+pub fn is_virtual_mic(name: &str) -> bool {
+    name.to_lowercase().contains("blackhole")
+}
+
 /// True when the system output looks like built-in speakers (echo risk).
 pub fn is_speaker_output() -> bool {
     cpal::default_host()
@@ -88,6 +94,11 @@ pub fn start_audio(
     let join = std::thread::Builder::new().name("em-audio".into()).spawn(move || {
         let opened = (|| -> anyhow::Result<_> {
             let input = default_input()?;
+            if is_virtual_mic(&input.to_string()) {
+                anyhow::bail!(
+                    "Input suara macOS adalah {input} — pilih mikrofon asli di System Settings → Sound → Input"
+                );
+            }
             let in_cfg = input.default_input_config()?;
             if in_cfg.sample_format() != SampleFormat::F32 {
                 anyhow::bail!("Format mic {:?} belum didukung", in_cfg.sample_format());
@@ -147,4 +158,17 @@ pub fn start_audio(
     })?;
     let (mic_hz, out_hz, mixer, blackhole) = init_rx.recv()??;
     Ok(StartedAudio { streams: AudioStreams { stop_tx, join: Some(join) }, mic_hz, out_hz, mixer, blackhole })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_virtual_mic_names() {
+        assert!(is_virtual_mic("BlackHole 2ch"));
+        assert!(is_virtual_mic("blackhole 16ch"));
+        assert!(!is_virtual_mic("MacBook Pro Microphone"));
+        assert!(!is_virtual_mic("AirPods Pro"));
+    }
 }

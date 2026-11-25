@@ -24,6 +24,9 @@ pub struct OutgoingRouter {
     pub my_lang: String,
     pub their_lang: String,
     pub blackhole_available: bool,
+    /// False while no translation session runs: the mic is then passed straight
+    /// through so a meeting using the virtual mic never goes silent.
+    pub session_active: bool,
 }
 
 impl OutgoingRouter {
@@ -31,6 +34,9 @@ impl OutgoingRouter {
         let r = |o, g, t| Routing { mic_to_output: o, mic_to_gemini: g, translation_to_output: t };
         if self.muted {
             return r(false, false, false);
+        }
+        if !self.session_active {
+            return r(self.blackhole_available, false, false);
         }
         match self.effective_mode() {
             OutgoingMode::Off => r(true, false, false),
@@ -42,6 +48,8 @@ impl OutgoingRouter {
     pub fn effective_mode(&self) -> OutgoingMode {
         if self.muted {
             self.mode
+        } else if !self.session_active {
+            OutgoingMode::Off
         } else if !self.blackhole_available {
             OutgoingMode::Text
         } else if self.my_lang == self.their_lang {
@@ -72,7 +80,7 @@ mod tests {
     use OutgoingMode::*;
 
     fn r(mode: OutgoingMode, muted: bool, my: &str, their: &str, bh: bool) -> OutgoingRouter {
-        OutgoingRouter { mode, muted, my_lang: my.into(), their_lang: their.into(), blackhole_available: bh }
+        OutgoingRouter { mode, muted, my_lang: my.into(), their_lang: their.into(), blackhole_available: bh, session_active: true }
     }
     fn rt(o: bool, g: bool, t: bool) -> Routing {
         Routing { mic_to_output: o, mic_to_gemini: g, translation_to_output: t }
@@ -97,6 +105,19 @@ mod tests {
         assert_eq!(r(Text, false, "id", "ja", true).decide(), rt(true, true, false));
         assert_eq!(r(Voice, false, "id", "ja", true).decide(), rt(false, true, true));
         assert_eq!(r(Voice, false, "id", "ja", true).effective_mode(), Voice);
+    }
+
+    #[test]
+    fn no_session_passes_mic_through() {
+        let mut x = r(Voice, false, "id", "ja", true);
+        x.session_active = false;
+        assert_eq!(x.decide(), rt(true, false, false));
+        assert_eq!(x.effective_mode(), Off);
+        x.blackhole_available = false;
+        assert_eq!(x.decide(), rt(false, false, false));
+        x.blackhole_available = true;
+        x.muted = true;
+        assert_eq!(x.decide(), rt(false, false, false));
     }
 
     #[test]

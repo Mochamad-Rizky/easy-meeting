@@ -3,21 +3,21 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use em_core::audio::chunker::Chunker;
 use em_core::audio::mixer::OutputMixer;
-use em_core::audio::pcm::{f32_to_i16, i16_to_f32};
+use em_core::audio::pcm::i16_to_f32;
 use em_core::audio::resample::StreamResampler;
-use em_core::audio::{CHUNK_SAMPLES, GEMINI_IN_HZ, GEMINI_OUT_HZ};
+use em_core::audio::GEMINI_OUT_HZ;
 use em_core::gemini::{spawn_live_translate, ConnState, LiveConfig, LiveEvent};
+use em_core::playback::PlaybackGate;
 use em_core::router::{OutgoingRouter, Routing};
 use em_core::transcript::{Direction, TranscriptBuilder};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 
-use crate::audio_io::{start_audio, AudioError, AudioStreams};
 use crate::commands::publish;
+use crate::engine::{AudioEngine, GeminiSlot};
 use crate::state::{AppState, SessionState};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -45,58 +45,28 @@ pub fn session_state_for(c: &ConnState) -> SessionState {
     }
 }
 
+/// One Gemini Live Translate link, attached to the persistent audio engine.
 pub struct OutgoingSession {
-    audio: AudioStreams,
+    slot: GeminiSlot,
     stop_tx: oneshot::Sender<()>,
     events_task: tauri::async_runtime::JoinHandle<()>,
-    pub mixer: OutputMixer,
 }
 
 impl OutgoingSession {
-    pub async fn start(
+    pub fn start(
         app: AppHandle,
         cfg: SessionConfig,
         router: Arc<Mutex<OutgoingRouter>>,
         api_key: String,
-    ) -> anyhow::Result<Self> {
-        let (mic_tx, mut mic_rx) = mpsc::channel::<Vec<f32>>(64);
-        let (err_tx, mut err_rx) = mpsc::unbounded_channel::<AudioError>();
-        let audio = start_audio(mic_tx, err_tx)?;
-        router.lock().blackhole_available = audio.blackhole;
-
+        engine: &AudioEngine,
+        gate: Arc<PlaybackGate>,
+    ) -> Self {
         let mut live = spawn_live_translate(LiveConfig::new(api_key, cfg.their_lang.clone()));
-        let audio_tx = live.audio_tx.clone();
+        *engine.gemini.lock() = Some(live.audio_tx.clone());
 
-        // Mic → passthrough + Gemini.
-        let mixer = audio.mixer.clone();
-        let r = router.clone();
-        let (mic_hz, out_hz) = (audio.mic_hz, audio.out_hz);
-        tauri::async_runtime::spawn(async move {
-            let (Ok(mut to_gemini), Ok(mut to_out)) =
-                (StreamResampler::new(mic_hz, GEMINI_IN_HZ), StreamResampler::new(mic_hz, out_hz))
-            else {
-                return;
-            };
-            let mut chunker = Chunker::new(CHUNK_SAMPLES);
-            while let Some(block) = mic_rx.recv().await {
-                let routing = r.lock().decide();
-                let (out, gem) = route_mic_block(routing, &block);
-                if let Some(o) = out {
-                    mixer.push_passthrough(&to_out.process(&o));
-                }
-                if let Some(g) = gem {
-                    chunker.push(&f32_to_i16(&to_gemini.process(&g)));
-                    while let Some(c) = chunker.pop_chunk() {
-                        let _ = audio_tx.try_send(c);
-                    }
-                }
-            }
-        });
-
-        // Gemini events → BlackHole + transcript + status.
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
-        let mixer = audio.mixer.clone();
-        let r = router.clone();
+        let mixer: OutputMixer = engine.mixer.clone();
+        let out_hz = engine.out_hz;
         let events_task = tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
             let mut builder = TranscriptBuilder::new(Direction::Me);
@@ -113,24 +83,12 @@ impl OutgoingSession {
                             let _ = app.emit("transcript", &line);
                         }
                     }
-                    Some(err) = err_rx.recv() => {
-                        let msg = match err {
-                            AudioError::Output(e) => {
-                                r.lock().blackhole_available = false;
-                                mixer.cancel_translation();
-                                tracing::warn!("blackhole output error: {e}");
-                                "BlackHole terputus — mode Teks".to_string()
-                            }
-                            AudioError::Input(e) => format!("Mikrofon bermasalah: {e}"),
-                        };
-                        state.runtime.lock().last_error = Some(msg);
-                        publish(&app, &state);
-                    }
                     ev = live.events_rx.recv() => {
                         let Some(ev) = ev else { break };
+                        let admitted = gate.admit(&ev, Instant::now());
                         match &ev {
                             LiveEvent::Audio(pcm) => {
-                                if r.lock().decide().translation_to_output {
+                                if admitted && router.lock().decide().translation_to_output {
                                     mixer.push_translation(&to_out.process(&i16_to_f32(pcm)));
                                 }
                             }
@@ -157,13 +115,13 @@ impl OutgoingSession {
             }
         });
 
-        Ok(Self { audio: audio.streams, stop_tx, events_task, mixer: audio.mixer })
+        Self { slot: engine.gemini.clone(), stop_tx, events_task }
     }
 
     pub async fn stop(self) {
+        *self.slot.lock() = None;
         let _ = self.stop_tx.send(());
         let _ = self.events_task.await;
-        self.audio.stop();
     }
 }
 
