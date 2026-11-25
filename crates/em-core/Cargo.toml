@@ -7,6 +7,7 @@ edition.workspace = true
 anyhow = "1.0.105"
 base64 = "0.23.1"
 futures-util = "0.3.34"
+keyring = { version = "3", features = ["apple-native"] }
 parking_lot = "0.12.5"
 rubato = "5.1.0"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
