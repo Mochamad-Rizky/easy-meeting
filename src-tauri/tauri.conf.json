@@ -24,7 +24,8 @@
         "skipTaskbar": true,
         "resizable": true,
         "visibleOnAllWorkspaces": true,
-        "shadow": false
+        "shadow": false,
+        "acceptFirstMouse": true
       }
     ],
     "security": { "csp": null }

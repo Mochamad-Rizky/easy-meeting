@@ -7,5 +7,5 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   build: { outDir: "../dist", emptyOutDir: true, target: "safari16" },
-  test: { root: ".", include: ["ui/src/**/*.test.ts"] },
+  test: { root: ".", include: ["ui/src/**/*.test.ts", "ui/src/**/*.test.tsx"] },
 });

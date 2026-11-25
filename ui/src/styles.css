@@ -43,7 +43,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button:disabled { opacity: 0.5; cursor: default; }
 .error { color: var(--danger); margin: 8px 0 0; }
 
-.overlay { height: 100vh; border-radius: 14px; background: rgba(0, 0, 0, 0.55); color: #fff; padding: 10px 16px; overflow: hidden; }
+.overlay { cursor: grab; user-select: none; -webkit-user-select: none; height: 100vh; border-radius: 14px; background: rgba(0, 0, 0, 0.55); color: #fff; padding: 10px 16px; overflow: hidden; }
 .overlay-empty { opacity: 0.7; height: 100%; display: flex; align-items: center; justify-content: center; }
 
 .panel-head { display: flex; align-items: center; gap: 10px; }

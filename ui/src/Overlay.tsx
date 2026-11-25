@@ -1,4 +1,4 @@
-import { LANG_FLAG, MODE_LABEL, type AppStatus } from "./lib/api";
+import { LANG_FLAG, MODE_LABEL, type AppStatus, type TranscriptLine } from "./lib/api";
 import { useStatus } from "./lib/useStatus";
 import { useTranscript } from "./lib/useTranscript";
 
@@ -21,18 +21,26 @@ export default function Overlay() {
   const [status] = useStatus();
   const [lines] = useTranscript(3);
   if (!status) return null;
-  const dot = sessionDot(status.session);
+  return <OverlayView status={status} lines={lines} />;
+}
 
+/**
+ * The whole overlay is one drag region. "deep" makes every descendant draggable;
+ * Tauri's plain form only drags when the exact clicked element carries the attribute,
+ * which made the text-covered overlay impossible to move.
+ */
+export function OverlayView({ status, lines }: { status: AppStatus; lines: TranscriptLine[] }) {
+  const dot = sessionDot(status.session);
   return (
-    <div className="overlay" data-tauri-drag-region>
-      <div className="overlay-lines" data-tauri-drag-region>
+    <div className="overlay" data-tauri-drag-region="deep">
+      <div className="overlay-lines">
         {lines.length === 0 && (
-          <div className="overlay-empty" data-tauri-drag-region>
+          <div className="overlay-empty">
             {status.session.state === "live" ? "Silakan bicara…" : "Easy Meeting siap"}
           </div>
         )}
         {lines.map((l) => (
-          <div key={`${l.direction}-${l.id}`} className={`line ${l.isFinal ? "" : "partial"}`} data-tauri-drag-region>
+          <div key={`${l.direction}-${l.id}`} className={`line ${l.isFinal ? "" : "partial"}`}>
             <span className="who">
               {l.direction === "me" ? `${LANG_FLAG[status.myLang]} Saya` : `${LANG_FLAG[status.theirLang]} Mereka`}
             </span>
@@ -43,7 +51,7 @@ export default function Overlay() {
           </div>
         ))}
       </div>
-      <div className="overlay-footer" data-tauri-drag-region>
+      <div className="overlay-footer">
         <span className={dot.cls} />
         <span>{dot.label}</span>
         <span className="sep">·</span>
