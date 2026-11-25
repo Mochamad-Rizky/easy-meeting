@@ -232,3 +232,21 @@ Tiap milestone harus bisa dipakai sendiri di meeting sungguhan.
 **Enrollment:** halaman "Suara Saya" merekam ±10–15 dtk membaca naskah (default Inggris — bahasa yang didukung model; opsi Indonesia), disimpan `~/Library/Application Support/dev.easymeeting.app/voice/reference.wav` + `reference.txt`. Data suara tidak pernah keluar dari Mac.
 
 **Cancel:** ⌃⌥X / mute / keluar dari Voice juga membuang antrean kalimat clone dan menghentikan sintesis yang sedang berjalan.
+
+## 12. Addendum (2026-11-26) — Gemini dihapus, semua jalur bawaan Apple
+
+**Keputusan pemilik:** hapus Gemini sepenuhnya; pakai fitur sistem macOS.
+
+**Fakta terukur (Mac pemilik):**
+- `DictationTranscriber` (SpeechAnalyzer, macOS 26) mendukung **id-ID** on-device (aset `assistant.id_ID` terunduh). Transkrip kalimat uji 100% akurat. (`SpeechTranscriber` memang tanpa Indonesia — koreksi atas §5.1.)
+- Streaming: hasil sementara ~0,1 dtk di belakang ucapan, **tapi tidak memfinalkan sendiri saat jeda** → helper mendeteksi hening (RMS, 600 ms) lalu memanggil `analyzer.finalize(through:)` → final 0,35–0,45 dtk setelah kalimat selesai. Tanda baca tidak diberikan untuk id-ID.
+- Apple Translation `TranslationSession(installedSource:target:)` dari proses CLI: 0,27–0,6 dtk/kalimat, Jepang sopan.
+- `AVSpeechSynthesizer.write` dari CLI: PCM Float32 22,05 kHz; suara pertama 0,3–0,8 dtk (Kyoko/Samantha).
+
+**Alur baru (seluruhnya offline):** mic → engine → PCM16 16 kHz → **helper Swift** (Dikte Apple + deteksi hening) → teks final → Apple Translate → suara: **Suara saya** (Qwen3 sidecar) atau **Suara sistem** (AVSpeechSynthesizer di helper) → BlackHole. Estimasi ±1 dtk setelah selesai bicara.
+
+**Helper Swift** `apple-helper/` (SwiftPM, macOS 26): proses anak, protokol JSON per baris lewat stdin/stdout; keluar saat stdin EOF.
+- Masuk: `start_speech{locale}`, `audio{pcm}` (base64 PCM16 16 kHz), `stop_speech`, `translate{id,text,source,target}`, `speak{id,text,lang}`, `cancel_speak`.
+- Keluar: `ready`, `partial{text}`, `final{text}`, `translation{id,text}`, `speech_audio{id,pcm,rate}`, `speech_done{id}`, `error{id?,message}`.
+
+**Dihapus:** modul Gemini (protokol, sesi, smoke test), penyimpanan API key, UI API key, `PlaybackGate`, `SentenceBuffer`, `SourceLock` (satu ucapan = satu teks final = satu suara). Pembatalan memakai epoch (ucapan lama tidak diputar) + `cancel` antrean clone + `cancel_speak`.
