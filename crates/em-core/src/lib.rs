@@ -4,3 +4,4 @@ pub mod playback;
 pub mod router;
 pub mod secrets;
 pub mod transcript;
+pub mod voice;
