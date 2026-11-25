@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import numpy as np
 
-from voicecore import lang_name, pcm16_bytes
+from voicecore import lang_name, max_tokens_for, pcm16_bytes
 
 DEFAULT_MODEL = "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit"
 
@@ -45,6 +45,7 @@ class Engine:
             ref_audio=wav_path,
             ref_text=ref_text,
             lang_code=lang_name(lang),
+            max_tokens=max_tokens_for(text),
             stream=True,
             streaming_interval=0.5,
         ):

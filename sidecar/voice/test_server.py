@@ -14,3 +14,28 @@ def test_lang_name_maps_codes():
     assert lang_name("en") == "english"
     assert lang_name("id") == "auto"
     assert lang_name("xx") == "auto"
+
+
+def _secs(tokens):
+    return tokens / 12.5  # Qwen3-TTS 12 Hz codec: 12.5 tokens per second of audio
+
+
+def test_max_tokens_stops_runaway_on_short_text():
+    # "資料を" once ran away to 12.7 s; normal speech is ~0.8 s.
+    from voicecore import max_tokens_for
+
+    assert _secs(max_tokens_for("資料を")) < 4.5
+    assert _secs(max_tokens_for("OK")) < 3.0
+
+
+def test_max_tokens_leaves_room_for_normal_speech():
+    from voicecore import max_tokens_for
+
+    # observed normal durations (seconds) with margin 1.5x
+    for text, normal in [
+        ("明日の朝、資料をお送りいたします。", 4.32),
+        ("はい、お時間をありがとうございます。", 3.04),
+        ("Thank you for your time.", 2.4),
+        ("承知いたしました。", 2.2),
+    ]:
+        assert _secs(max_tokens_for(text)) >= normal * 1.5, text
