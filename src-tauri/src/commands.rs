@@ -34,7 +34,7 @@ pub fn build_status(
 ) -> AppStatus {
     let (key, key_error) = match secret.get() {
         Ok(k) => (k, None),
-        Err(e) => (None, Some(format!("Gagal membaca Keychain: {e}"))),
+        Err(e) => (None, Some(format!("Gagal membaca API key: {e}"))),
     };
     AppStatus {
         has_api_key: key.is_some(),
@@ -77,13 +77,13 @@ pub fn set_api_key(app: AppHandle, state: State<'_, AppState>, key: String) -> R
     if key.is_empty() {
         return Err("API key tidak boleh kosong".into());
     }
-    state.secret.set(key).map_err(|e| format!("Gagal menyimpan ke Keychain: {e}"))?;
+    state.secret.set(key).map_err(|e| format!("Gagal menyimpan API key: {e}"))?;
     Ok(publish(&app, &state))
 }
 
 #[tauri::command]
 pub fn clear_api_key(app: AppHandle, state: State<'_, AppState>) -> Result<AppStatus, String> {
-    state.secret.delete().map_err(|e| format!("Gagal menghapus dari Keychain: {e}"))?;
+    state.secret.delete().map_err(|e| format!("Gagal menghapus API key: {e}"))?;
     Ok(publish(&app, &state))
 }
 
@@ -101,7 +101,7 @@ pub async fn start_session(
     let key = state
         .secret
         .get()
-        .map_err(|e| format!("Gagal membaca Keychain: {e}"))?
+        .map_err(|e| format!("Gagal membaca API key: {e}"))?
         .ok_or("API key Gemini belum diisi")?;
     let mut slot = state.session.lock().await;
     if let Some(old) = slot.take() {

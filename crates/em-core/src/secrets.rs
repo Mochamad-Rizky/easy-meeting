@@ -1,4 +1,6 @@
-//! API key storage (macOS Keychain) and masking for display.
+//! API key storage (private file) and masking for display.
+
+use std::path::PathBuf;
 
 use parking_lot::Mutex;
 
@@ -8,37 +10,51 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self) -> anyhow::Result<()>;
 }
 
-pub struct KeychainSecret {
-    service: String,
-    account: String,
+/// API key in a plain file readable only by the user (mode 0600).
+/// Chosen over the Keychain at the owner's request: Keychain access prompts
+/// reappear on every development rebuild.
+pub struct FileSecret {
+    path: PathBuf,
 }
 
-impl KeychainSecret {
-    pub fn gemini() -> Self {
-        Self { service: "easy-meeting".into(), account: "gemini_api_key".into() }
-    }
-
-    fn entry(&self) -> anyhow::Result<keyring::Entry> {
-        Ok(keyring::Entry::new(&self.service, &self.account)?)
+impl FileSecret {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
     }
 }
 
-impl SecretStore for KeychainSecret {
+impl SecretStore for FileSecret {
     fn get(&self) -> anyhow::Result<Option<String>> {
-        match self.entry()?.get_password() {
-            Ok(v) => Ok(Some(v)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+        match std::fs::read_to_string(&self.path) {
+            Ok(v) => {
+                let v = v.trim();
+                Ok((!v.is_empty()).then(|| v.to_string()))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         }
     }
 
     fn set(&self, value: &str) -> anyhow::Result<()> {
-        Ok(self.entry()?.set_password(value)?)
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // Write a private temp file, then rename, so the key is never world-readable
+        // and a crash cannot leave a half-written key behind.
+        let tmp = self.path.with_extension("tmp");
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        f.write_all(value.trim().as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &self.path)?;
+        Ok(())
     }
 
     fn delete(&self) -> anyhow::Result<()> {
-        match self.entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        match std::fs::remove_file(&self.path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e.into()),
         }
     }
@@ -98,10 +114,45 @@ mod tests {
         assert_eq!(mask("12345678901"), "••••");
     }
 
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("em-secret-{}-{name}", std::process::id())).join("gemini_api_key")
+    }
+
     #[test]
-    #[ignore]
-    fn keychain_reads_existing_entry() {
-        let k = KeychainSecret::gemini().get().unwrap().expect("entry exists");
-        assert!(k.len() > 20);
+    fn file_missing_is_none() {
+        let s = FileSecret::new(temp_path("missing"));
+        assert_eq!(s.get().unwrap(), None);
+    }
+
+    #[test]
+    fn file_roundtrip_trims_and_deletes() {
+        let path = temp_path("roundtrip");
+        let s = FileSecret::new(path.clone());
+        s.set("  abc123  \n").unwrap();
+        assert_eq!(s.get().unwrap().as_deref(), Some("abc123"));
+        s.delete().unwrap();
+        assert_eq!(s.get().unwrap(), None);
+        s.delete().unwrap(); // deleting twice is fine
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn file_is_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp_path("perm");
+        FileSecret::new(path.clone()).set("k").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn empty_file_is_none() {
+        let path = temp_path("empty");
+        let s = FileSecret::new(path.clone());
+        s.set("x").unwrap();
+        std::fs::write(&path, "  \n").unwrap();
+        assert_eq!(s.get().unwrap(), None);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

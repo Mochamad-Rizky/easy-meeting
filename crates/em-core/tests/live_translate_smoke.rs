@@ -3,12 +3,14 @@
 use em_core::gemini::{spawn_live_translate, ConnState, LiveConfig, LiveEvent};
 use std::time::{Duration, Instant};
 
+/// Same file the app uses (or GEMINI_API_KEY).
 fn api_key() -> String {
-    let out = std::process::Command::new("security")
-        .args(["find-generic-password", "-s", "easy-meeting", "-a", "gemini_api_key", "-w"])
-        .output()
-        .expect("security");
-    String::from_utf8(out.stdout).unwrap().trim().to_string()
+    if let Ok(k) = std::env::var("GEMINI_API_KEY") {
+        return k;
+    }
+    let home = std::env::var("HOME").unwrap();
+    let path = format!("{home}/Library/Application Support/dev.easymeeting.app/gemini_api_key");
+    std::fs::read_to_string(&path).expect("API key file").trim().to_string()
 }
 
 #[tokio::test]

@@ -28,8 +28,8 @@ pub struct RuntimeStatus {
     pub last_error: Option<String>,
 }
 
-/// Reads the underlying store once, then serves from memory, so the Keychain
-/// access prompt appears at most once per launch.
+/// Reads the underlying store once, then serves from memory (status is
+/// published often; the key only changes through this app).
 pub struct CachedSecret {
     inner: Box<dyn SecretStore>,
     cache: Mutex<Option<Option<String>>>,

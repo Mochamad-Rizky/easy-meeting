@@ -6,7 +6,7 @@ mod shortcuts;
 mod state;
 mod voice;
 
-use em_core::secrets::KeychainSecret;
+use em_core::secrets::FileSecret;
 use tauri::{LogicalPosition, Manager};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
@@ -41,9 +41,10 @@ fn init_logging(app: &tauri::App) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(shortcuts::plugin())
-        .manage(AppState::new(Box::new(KeychainSecret::gemini())))
         .setup(|app| {
             init_logging(app);
+            let key_file = app.path().app_data_dir()?.join("gemini_api_key");
+            app.manage(AppState::new(Box::new(FileSecret::new(key_file))));
             position_overlay(app);
             let state = app.state::<AppState>();
             state.apply_probe(&audio_io::probe());

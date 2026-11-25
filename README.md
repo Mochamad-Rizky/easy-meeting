@@ -11,7 +11,7 @@ Aplikasi desktop macOS untuk meeting lintas bahasa. Kamu bicara bahasa Indonesia
    brew install blackhole-2ch
    ```
    Setelah install, "BlackHole 2ch" muncul di System Settings → Sound.
-2. **API key Gemini.** Buat di Google AI Studio, lalu tempel di panel **API key Gemini** di aplikasi. Key disimpan di macOS Keychain (`easy-meeting` / `gemini_api_key`). Kalau macOS menanyakan akses Keychain, pilih **Always Allow**.
+2. **API key Gemini.** Buat di Google AI Studio, lalu tempel di panel **API key Gemini** di aplikasi. Key disimpan sebagai file biasa dengan izin akses hanya untuk user-mu (`chmod 600`) di `~/Library/Application Support/dev.easymeeting.app/gemini_api_key`, bukan di Keychain, supaya tidak ada dialog izin setiap kali aplikasi di-build ulang.
 3. **Izin mikrofon.** Izinkan saat diminta. Kalau dijalankan lewat `npm run tauri dev`, izinnya melekat ke aplikasi Terminal yang kamu pakai.
 4. **Headphone.** Pakai headphone supaya suara lawan bicara dari speaker tidak tertangkap mic dan ikut diterjemahkan.
 
@@ -92,7 +92,7 @@ cargo test -p em-core --test live_translate_smoke -- --ignored --nocapture   # m
 ```
 
 Struktur:
-- `crates/em-core`: logika inti tanpa perangkat (PCM, resampler, protokol dan sesi Gemini Live, router mode, mixer, transkrip, Keychain).
+- `crates/em-core`: logika inti tanpa perangkat (PCM, resampler, protokol dan sesi Gemini Live, router mode, mixer, transkrip, file key).
 - `src-tauri`: perangkat audio (cpal), command Tauri, hotkey, jendela.
 - `ui/`: React + TypeScript (panel kontrol dan overlay).
 
