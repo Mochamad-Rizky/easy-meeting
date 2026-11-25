@@ -47,6 +47,10 @@ Pilih **BlackHole 2ch** sebagai **mikrofon**:
 
 Tanpa BlackHole, hanya mode **Teks** yang tersedia, dan Zoom tetap memakai mic fisikmu.
 
+Selama aplikasi terbuka dan BlackHole terpasang, mic kamu **selalu diteruskan** ke BlackHole ketika tidak ada sesi, termasuk setelah klik **Berhenti**, jadi meeting tidak pernah hening. Akibatnya indikator mic macOS menyala selama aplikasi terbuka. Kalau Easy Meeting ditutup, ganti mic Zoom kembali ke mic asli.
+
+Jangan jadikan BlackHole sebagai **input** suara sistem macOS. Aplikasi menolaknya, karena kalau tidak, aplikasi akan menerjemahkan suaranya sendiri.
+
 ## Hotkey global
 
 | Tombol | Aksi |
