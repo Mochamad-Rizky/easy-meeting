@@ -5,6 +5,7 @@ use em_core::secrets::{mask, SecretStore};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
+use crate::outgoing::{OutgoingSession, SessionConfig};
 use crate::state::{AppState, RuntimeStatus, SessionState};
 
 #[derive(Debug, Clone, Serialize)]
@@ -75,6 +76,102 @@ pub fn set_api_key(app: AppHandle, state: State<'_, AppState>, key: String) -> R
 pub fn clear_api_key(app: AppHandle, state: State<'_, AppState>) -> Result<AppStatus, String> {
     state.secret.delete().map_err(|e| format!("Gagal menghapus dari Keychain: {e}"))?;
     Ok(publish(&app, &state))
+}
+
+const LANGS: [&str; 3] = ["id", "en", "ja"];
+
+#[tauri::command]
+pub async fn start_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    cfg: SessionConfig,
+) -> Result<AppStatus, String> {
+    if !LANGS.contains(&cfg.my_lang.as_str()) || !LANGS.contains(&cfg.their_lang.as_str()) {
+        return Err("Bahasa tidak didukung".into());
+    }
+    let key = state
+        .secret
+        .get()
+        .map_err(|e| format!("Gagal membaca Keychain: {e}"))?
+        .ok_or("API key Gemini belum diisi")?;
+    let mut slot = state.session.lock().await;
+    if let Some(old) = slot.take() {
+        old.stop().await;
+    }
+    state.apply_probe(&crate::audio_io::probe());
+    {
+        let mut r = state.router.lock();
+        r.my_lang = cfg.my_lang.clone();
+        r.their_lang = cfg.their_lang.clone();
+    }
+    {
+        let mut rt = state.runtime.lock();
+        rt.session = SessionState::Connecting;
+        rt.last_error = None;
+    }
+    publish(&app, &state);
+    match OutgoingSession::start(app.clone(), cfg, state.router.clone(), key).await {
+        Ok(sess) => {
+            *state.mixer.lock() = Some(sess.mixer.clone());
+            *slot = Some(sess);
+            Ok(publish(&app, &state))
+        }
+        Err(e) => {
+            {
+                let mut rt = state.runtime.lock();
+                rt.session = SessionState::Idle;
+                rt.last_error = Some(format!("Gagal memulai: {e}"));
+            }
+            publish(&app, &state);
+            Err(format!("Gagal memulai: {e}"))
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn stop_session(app: AppHandle, state: State<'_, AppState>) -> Result<AppStatus, String> {
+    if let Some(sess) = state.session.lock().await.take() {
+        sess.stop().await;
+    }
+    *state.mixer.lock() = None;
+    state.runtime.lock().session = SessionState::Idle;
+    Ok(publish(&app, &state))
+}
+
+#[tauri::command]
+pub fn set_mode(app: AppHandle, state: State<'_, AppState>, mode: OutgoingMode) -> AppStatus {
+    if state.router.lock().set_mode(mode) {
+        state.cancel_translation();
+    }
+    publish(&app, &state)
+}
+
+#[tauri::command]
+pub fn set_muted(app: AppHandle, state: State<'_, AppState>, muted: bool) -> AppStatus {
+    if state.router.lock().set_muted(muted) {
+        state.cancel_translation();
+    }
+    publish(&app, &state)
+}
+
+#[tauri::command]
+pub fn cancel_playback(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
+    state.cancel_translation();
+    publish(&app, &state)
+}
+
+#[tauri::command]
+pub fn toggle_my_lang(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
+    let cancel = {
+        let mut r = state.router.lock();
+        let was = r.decide().translation_to_output;
+        r.my_lang = if r.my_lang == "id" { "en".into() } else { "id".into() };
+        was && !r.decide().translation_to_output
+    };
+    if cancel {
+        state.cancel_translation();
+    }
+    publish(&app, &state)
 }
 
 #[cfg(test)]

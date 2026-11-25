@@ -1,4 +1,6 @@
+mod audio_io;
 mod commands;
+mod outgoing;
 mod state;
 
 use em_core::secrets::KeychainSecret;
@@ -21,12 +23,19 @@ pub fn run() {
         .manage(AppState::new(Box::new(KeychainSecret::gemini())))
         .setup(|app| {
             position_overlay(app);
+            app.state::<AppState>().apply_probe(&audio_io::probe());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
             commands::set_api_key,
             commands::clear_api_key,
+            commands::start_session,
+            commands::stop_session,
+            commands::set_mode,
+            commands::set_muted,
+            commands::cancel_playback,
+            commands::toggle_my_lang,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Easy Meeting");

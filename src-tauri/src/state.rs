@@ -67,9 +67,29 @@ pub struct AppState {
     pub secret: CachedSecret,
     pub runtime: Mutex<RuntimeStatus>,
     pub router: Arc<Mutex<OutgoingRouter>>,
+    pub session: tokio::sync::Mutex<Option<crate::outgoing::OutgoingSession>>,
+    /// Mixer of the running session, for instant cancel from sync commands.
+    pub mixer: Mutex<Option<em_core::audio::mixer::OutputMixer>>,
 }
 
 impl AppState {
+    /// Refresh device facts shown in the UI and used by the router.
+    pub fn apply_probe(&self, p: &crate::audio_io::DeviceProbe) {
+        {
+            let mut rt = self.runtime.lock();
+            rt.blackhole_found = p.blackhole_found;
+            rt.input_device = p.input_device.clone();
+            rt.speaker_warning = p.speaker_warning;
+        }
+        self.router.lock().blackhole_available = p.blackhole_found;
+    }
+
+    pub fn cancel_translation(&self) {
+        if let Some(m) = self.mixer.lock().as_ref() {
+            m.cancel_translation();
+        }
+    }
+
     pub fn new(secret: Box<dyn SecretStore>) -> Self {
         Self {
             secret: CachedSecret::new(secret),
@@ -81,6 +101,8 @@ impl AppState {
                 their_lang: "ja".into(),
                 blackhole_available: false,
             })),
+            session: tokio::sync::Mutex::new(None),
+            mixer: Mutex::new(None),
         }
     }
 }
