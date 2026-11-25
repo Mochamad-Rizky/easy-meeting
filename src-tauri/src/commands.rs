@@ -174,6 +174,29 @@ pub fn toggle_my_lang(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
     publish(&app, &state)
 }
 
+pub fn transcript_file_name(unix_secs: u64) -> String {
+    format!("transkrip-{unix_secs}.md")
+}
+
+/// Save the transcript markdown under ~/Documents/Easy Meeting and return the path.
+#[tauri::command]
+pub fn export_transcript(app: AppHandle, markdown: String) -> Result<String, String> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .document_dir()
+        .map_err(|e| e.to_string())?
+        .join("Easy Meeting");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let path = dir.join(transcript_file_name(secs));
+    std::fs::write(&path, markdown).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +219,11 @@ mod tests {
         assert!(json.contains("\"hasApiKey\":true"));
         assert!(json.contains("\"session\":{\"state\":\"idle\"}"));
         assert!(json.contains("\"mode\":\"voice\""));
+    }
+
+    #[test]
+    fn transcript_file_name_uses_timestamp() {
+        assert_eq!(transcript_file_name(1_764_115_200), "transkrip-1764115200.md");
     }
 
     #[test]

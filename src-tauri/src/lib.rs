@@ -1,10 +1,12 @@
 mod audio_io;
 mod commands;
 mod outgoing;
+mod shortcuts;
 mod state;
 
 use em_core::secrets::KeychainSecret;
 use tauri::{LogicalPosition, Manager};
+use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 use crate::state::AppState;
 
@@ -20,10 +22,14 @@ fn position_overlay(app: &tauri::App) {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(shortcuts::plugin())
         .manage(AppState::new(Box::new(KeychainSecret::gemini())))
         .setup(|app| {
             position_overlay(app);
             app.state::<AppState>().apply_probe(&audio_io::probe());
+            if let Err(e) = app.global_shortcut().register_multiple(shortcuts::SHORTCUTS) {
+                tracing::warn!("global shortcuts unavailable: {e}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -36,6 +42,7 @@ pub fn run() {
             commands::set_muted,
             commands::cancel_playback,
             commands::toggle_my_lang,
+            commands::export_transcript,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Easy Meeting");

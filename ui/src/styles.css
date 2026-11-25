@@ -45,3 +45,45 @@ button:disabled { opacity: 0.5; cursor: default; }
 
 .overlay { height: 100vh; border-radius: 14px; background: rgba(0, 0, 0, 0.55); color: #fff; padding: 10px 16px; overflow: hidden; }
 .overlay-empty { opacity: 0.7; height: 100%; display: flex; align-items: center; justify-content: center; }
+
+.panel-head { display: flex; align-items: center; gap: 10px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+label select { color: var(--fg); font-size: 14px; }
+.arrow { padding-top: 16px; color: var(--muted); }
+.spacer { flex: 1; }
+.hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+button.danger { color: var(--danger); border-color: var(--danger); }
+.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.segmented button { border: 0; border-radius: 0; border-right: 1px solid var(--border); }
+.segmented button:last-child { border-right: 0; }
+.segmented button.on { background: var(--accent); color: #fff; }
+.checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.checks li::before { display: inline-block; width: 18px; }
+.checks li.ok::before { content: "✓"; color: var(--ok); }
+.checks li.bad::before { content: "✕"; color: var(--danger); }
+.checks li.warn::before { content: "!"; color: var(--warn); font-weight: 700; }
+.log { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.log-line.partial { opacity: 0.7; }
+.log-tr { color: var(--accent); }
+.keys td { padding: 2px 12px 2px 0; }
+kbd { font-family: ui-monospace, Menlo, monospace; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
+.pill { font-size: 12px; border-radius: 999px; padding: 2px 10px; border: 1px solid var(--border); color: var(--muted); }
+.pill.live { color: var(--ok); border-color: var(--ok); }
+.pill.warn { color: var(--warn); border-color: var(--warn); }
+.pill.fail { color: var(--danger); border-color: var(--danger); }
+
+.overlay { display: flex; flex-direction: column; gap: 6px; }
+.overlay-lines { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; overflow: hidden; }
+.line { display: flex; gap: 10px; align-items: baseline; }
+.line.partial { opacity: 0.85; }
+.line .who { flex: none; width: 82px; font-size: 12px; opacity: 0.75; }
+.line .text { display: flex; flex-direction: column; min-width: 0; }
+.line .original { font-size: 12px; opacity: 0.7; }
+.line .translated { font-size: 19px; font-weight: 600; line-height: 1.25; }
+.overlay-footer { display: flex; gap: 6px; align-items: center; font-size: 11px; opacity: 0.8; }
+.overlay-footer .sep { opacity: 0.5; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #888; }
+.dot.live { background: #3fb950; }
+.dot.warn { background: #e3a33a; }
+.dot.fail { background: #ff6b63; }
+.badge { background: #ff6b63; color: #fff; border-radius: 4px; padding: 0 6px; }
