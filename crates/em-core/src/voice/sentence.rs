@@ -4,11 +4,27 @@ use std::time::{Duration, Instant};
 
 /// Unpunctuated text is spoken after this much silence from the translator.
 pub const SENTENCE_IDLE_FLUSH: Duration = Duration::from_millis(600);
+/// Very short leftovers wait longer, so more text can join them.
+pub const SHORT_IDLE_FLUSH: Duration = Duration::from_millis(2000);
 
 #[derive(Default)]
 pub struct SentenceBuffer {
     pending: String,
     last_push: Option<Instant>,
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32, 0x3000..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0xAC00..=0xD7AF)
+}
+
+/// Too short to speak on its own: < 4 CJK characters, or < 3 words otherwise.
+fn is_short(text: &str) -> bool {
+    let cjk = text.chars().filter(|&c| is_cjk(c)).count();
+    if cjk > 0 {
+        cjk < 4
+    } else {
+        text.split_whitespace().count() < 3
+    }
 }
 
 fn is_hard_stop(c: char) -> bool {
@@ -57,8 +73,9 @@ impl SentenceBuffer {
 
     /// Flush pending text once the translator has been quiet long enough.
     pub fn tick(&mut self, now: Instant) -> Option<String> {
+        let wait = if is_short(self.pending.trim()) { SHORT_IDLE_FLUSH } else { SENTENCE_IDLE_FLUSH };
         match self.last_push {
-            Some(t) if now.duration_since(t) >= SENTENCE_IDLE_FLUSH => self.flush(),
+            Some(t) if now.duration_since(t) >= wait => self.flush(),
             _ => None,
         }
     }
@@ -95,6 +112,29 @@ mod tests {
         let t = Instant::now();
         assert!(b.push("The end is near", t).is_empty());
         assert_eq!(b.flush().as_deref(), Some("The end is near"));
+    }
+
+    #[test]
+    fn short_fragment_waits_longer_before_idle_flush() {
+        // A 2-char fragment ("明日") made the TTS model ramble; give the
+        // translator time to finish the phrase first.
+        let mut b = SentenceBuffer::new();
+        let t = Instant::now();
+        b.push("明日", t);
+        assert_eq!(b.tick(t + SENTENCE_IDLE_FLUSH), None);
+        assert_eq!(b.tick(t + SHORT_IDLE_FLUSH).as_deref(), Some("明日"));
+        b.push("OK", t);
+        assert_eq!(b.tick(t + SENTENCE_IDLE_FLUSH), None);
+    }
+
+    #[test]
+    fn short_fragment_joins_following_text() {
+        let mut b = SentenceBuffer::new();
+        let t = Instant::now();
+        b.push("明日", t);
+        assert_eq!(b.tick(t + SENTENCE_IDLE_FLUSH), None);
+        let more = t + Duration::from_millis(900);
+        assert_eq!(b.push("の朝、お送りします。", more), vec!["明日の朝、お送りします。"]);
     }
 
     #[test]
