@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import numpy as np
@@ -111,13 +112,23 @@ def make_handler(engine: Engine):
     return Handler
 
 
+def _exit_when_parent_closes_stdin():
+    """The app holds our stdin open; EOF means it died (even if force-killed)."""
+    while sys.stdin.buffer.read(4096):
+        pass
+    os._exit(0)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--model", default=os.environ.get("EM_VOICE_MODEL", DEFAULT_MODEL))
     ap.add_argument("--voice-wav")
     ap.add_argument("--ref-text-file")
+    ap.add_argument("--watch-stdin", action="store_true", help="exit when stdin closes")
     args = ap.parse_args()
+    if args.watch_stdin:
+        threading.Thread(target=_exit_when_parent_closes_stdin, daemon=True).start()
 
     print("LOADING", flush=True)
     engine = Engine(args.model)

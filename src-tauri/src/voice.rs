@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 
 use em_core::voice::client::CloneClient;
 use parking_lot::Mutex;
@@ -105,6 +105,9 @@ pub struct VoiceRuntime {
     pub enrolled: bool,
     pub recording: bool,
     child: Option<Child>,
+    /// Held open for the sidecar's lifetime; if the app dies the pipe closes and
+    /// the sidecar exits on its own (see `--watch-stdin`).
+    stdin: Option<ChildStdin>,
 }
 
 /// The voice fields of the UI status.
@@ -127,6 +130,7 @@ impl VoiceRuntime {
     }
 
     pub fn kill(&mut self) {
+        self.stdin = None;
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();
@@ -159,8 +163,8 @@ pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> Result<(), 
     let (wav, txt) = reference_paths(&dir);
     let mut cmd = Command::new(uv);
     cmd.current_dir(sidecar_dir())
-        .args(["run", "--quiet", "python", "server.py", "--port", "0"])
-        .stdin(Stdio::null())
+        .args(["run", "--quiet", "python", "server.py", "--port", "0", "--watch-stdin"])
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(
             std::fs::File::create(dir.join("sidecar.log"))
@@ -172,6 +176,7 @@ pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> Result<(), 
     }
     let mut child = cmd.spawn().map_err(|e| format!("Gagal menjalankan sidecar suara: {e}"))?;
     let stdout = child.stdout.take().ok_or("sidecar tanpa stdout")?;
+    v.stdin = child.stdin.take();
     v.child = Some(child);
     v.engine = VoiceEngineState::Starting;
     v.enrolled = wav.is_file() && txt.is_file();
