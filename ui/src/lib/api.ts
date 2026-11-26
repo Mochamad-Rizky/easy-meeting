@@ -203,6 +203,8 @@ export const setMuted = (muted: boolean) => invoke<AppStatus>("set_muted", { mut
 export const cancelPlayback = () => invoke<AppStatus>("cancel_playback");
 export const toggleMyLang = () => invoke<AppStatus>("toggle_my_lang");
 export const setPace = (pace: Pace) => invoke<AppStatus>("set_pace", { pace });
+export const quitApp = () => invoke<void>("quit_app");
+export const onConfirmQuit = (cb: () => void): Promise<UnlistenFn> => listen("confirm-quit", () => cb());
 
 export type ExportFormat = "md" | "txt" | "srt";
 export const exportTranscript = (content: string, stem: string, extension: ExportFormat) =>

@@ -2,7 +2,12 @@ import type { Messages } from "./index";
 
 /** English UI strings. Must have exactly the same keys as `id.ts` (checked by a test). */
 export const en: Messages = {
-  app: { name: "Easy Meeting" },
+  app: {
+    name: "Easy Meeting",
+    quitTitle: "Stop the session and quit?",
+    quitBody: "Meeting participants will not hear you until you choose another microphone in the meeting app.",
+    quitConfirm: "Quit",
+  },
   common: {
     start: "Start",
     stop: "Stop",

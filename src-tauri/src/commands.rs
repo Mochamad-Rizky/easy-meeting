@@ -86,7 +86,18 @@ pub fn current_status(state: &AppState) -> AppStatus {
 pub fn publish(app: &AppHandle, state: &AppState) -> AppStatus {
     let st = current_status(state);
     let _ = app.emit("status", &st);
+    crate::tray::refresh(app, &st, false);
     st
+}
+
+/// Quit after the user confirmed it in the UI (a session was running).
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    use tauri::Manager;
+    if let Some(ts) = app.try_state::<crate::tray::TrayState>() {
+        ts.allow_exit.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    app.exit(0);
 }
 
 #[tauri::command]

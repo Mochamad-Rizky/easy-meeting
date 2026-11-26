@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type ComponentType } from "react";
 import { AudioLines, Cable, Cpu, Info, Radio, ScrollText, Settings as SettingsIcon, type LucideIcon } from "lucide-react";
-import { Banner, Button, ErrorBanner, Toast, type ToastState } from "./components/ui";
+import { Banner, Button, Confirm, ErrorBanner, Toast, type ToastState } from "./components/ui";
 import { I18nProvider, resolveLocale, useI18n } from "./i18n";
-import { toAppError, type AppError } from "./lib/api";
+import { onConfirmQuit, quitApp, toAppError, type AppError } from "./lib/api";
 import { useSettings } from "./lib/useSettings";
 import { useStatus } from "./lib/useStatus";
 import { useTranscript } from "./lib/useTranscript";
@@ -44,6 +44,13 @@ function Shell(props: Pick<ScreenProps, "status" | "setStatus" | "settings" | "u
   const [error, setError] = useState<AppError | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [confirmQuit, setConfirmQuit] = useState(false);
+  useEffect(() => {
+    const un = onConfirmQuit(() => setConfirmQuit(true));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
 
   const run = useCallback(async <T,>(f: () => Promise<T>): Promise<T | undefined> => {
     setError(null);
@@ -136,6 +143,15 @@ function Shell(props: Pick<ScreenProps, "status" | "setStatus" | "settings" | "u
         <Screen {...screenProps} />
       </main>
       <Toast toast={toast} onDone={() => setToast(null)} />
+      <Confirm
+        open={confirmQuit}
+        title={t("app.quitTitle")}
+        body={t("app.quitBody")}
+        confirmLabel={t("app.quitConfirm")}
+        destructive
+        onCancel={() => setConfirmQuit(false)}
+        onConfirm={() => void quitApp()}
+      />
     </div>
   );
 }

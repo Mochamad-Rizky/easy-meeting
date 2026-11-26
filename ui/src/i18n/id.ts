@@ -1,6 +1,11 @@
 /** Indonesian UI strings. Source of truth for keys; `en.ts` must match its shape. */
 export const id = {
-  app: { name: "Easy Meeting" },
+  app: {
+    name: "Easy Meeting",
+    quitTitle: "Hentikan sesi dan keluar?",
+    quitBody: "Peserta meeting tidak akan mendengar Anda sampai Anda memilih mikrofon lain di aplikasi meeting.",
+    quitConfirm: "Keluar",
+  },
   common: {
     start: "Mulai",
     stop: "Berhenti",

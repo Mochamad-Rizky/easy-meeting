@@ -5,6 +5,7 @@ mod outgoing;
 mod providers;
 mod shortcuts;
 mod state;
+mod tray;
 mod voice;
 
 use tauri::{LogicalPosition, Manager};
@@ -73,6 +74,9 @@ pub fn run() {
                     }
                 }
             }
+            if let Err(e) = tray::init(app.handle()) {
+                tracing::warn!("menu bar icon unavailable: {e}");
+            }
             let bad = shortcuts::apply(app.handle());
             if !bad.is_empty() {
                 tracing::warn!("hotkeys not active: {bad:?}");
@@ -114,13 +118,30 @@ pub fn run() {
             commands::set_subtitles,
             commands::meeting_apps,
             commands::set_hotkeys,
+            commands::quit_app,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Easy Meeting")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            // Closing the window keeps the app (and a running session) in the menu bar.
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. }
+                if label == "main" =>
+            {
+                api.prevent_close();
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                if tray::should_block_exit(app) {
+                    api.prevent_exit();
+                }
+            }
+            tauri::RunEvent::Reopen { .. } => tray::show_main(app),
+            tauri::RunEvent::Exit => {
                 // Never leave the Python voice sidecar running after the app quits.
                 app.state::<AppState>().voice.lock().kill();
             }
+            _ => {}
         });
 }
