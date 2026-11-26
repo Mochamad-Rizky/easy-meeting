@@ -134,7 +134,32 @@ pub fn start_audio(
                         None,
                     )?;
                     s.play()?;
-                    (Some(s), hz, mixer, true)
+                    // The user's own speakers/headphones, for the optional monitor (FR-OUT-13).
+                    let monitor = cpal::default_host()
+                        .default_output_device()
+                        .filter(|d| !is_virtual_mic(&d.to_string()))
+                        .and_then(|d| {
+                            let dcfg = d.default_output_config().ok()?;
+                            if dcfg.sample_format() != SampleFormat::F32 {
+                                return None;
+                            }
+                            let mut c = dcfg.config();
+                            c.sample_rate = hz;
+                            let mch = c.channels;
+                            let mm = mixer.clone();
+                            let st = d
+                                .build_output_stream::<f32, _, _>(
+                                    c,
+                                    move |data, _| mm.fill_monitor(data, mch),
+                                    |e| tracing::warn!("monitor output: {e}"),
+                                    None,
+                                )
+                                .map_err(|e| tracing::warn!("monitor unavailable: {e}"))
+                                .ok()?;
+                            st.play().ok()?;
+                            Some(st)
+                        });
+                    (Some((s, monitor)), hz, mixer, true)
                 }
                 None => (None, 48_000, OutputMixer::new(48_000, 48_000), false),
             };

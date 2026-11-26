@@ -148,6 +148,7 @@ pub async fn start_session(app: AppHandle, state: State<'_, AppState>, cfg: Sess
     };
     match started {
         Ok(sess) => {
+            tracing::info!("session started");
             *slot = Some(sess);
             if state.settings.lock().overlay.show_on_session_start {
                 let _ = set_overlay_visible(app.clone(), true);
@@ -537,6 +538,9 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 pub fn update_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> Settings {
     let saved = state.update_settings(|s| *s = settings);
     state.router.lock().passthrough_when_idle = saved.passthrough_when_idle;
+    if let Some(e) = state.engine.lock().as_ref() {
+        e.mixer.set_monitor_gain(saved.monitor_volume);
+    }
     // Provider or voice may have changed: the next sentence builds a fresh cloud voice queue.
     if let Some(q) = state.tts_queue.lock().take() {
         q.cancel();

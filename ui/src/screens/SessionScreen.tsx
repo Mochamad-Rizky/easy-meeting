@@ -40,7 +40,7 @@ export function SessionBadge({ status }: { status: ScreenProps["status"] }) {
   );
 }
 
-export default function SessionScreen({ status, setStatus, settings, lines, navigate, run }: ScreenProps) {
+export default function SessionScreen({ status, setStatus, settings, updateSettings, lines, navigate, run }: ScreenProps) {
   const { t, locale } = useI18n();
   const running = status.session.state === "live" || status.session.state === "connecting";
   const [myLang, setMyLang] = useState<Lang>(settings.myLang);
@@ -187,6 +187,24 @@ export default function SessionScreen({ status, setStatus, settings, lines, navi
           </div>
           <p className="hint" aria-live="polite">{t(`hear.${hear.hear}`)}</p>
         </div>
+        <SRow label={t("session.monitor")} hint={t("session.monitorHint")}>
+          {settings.monitorVolume > 0 && (
+            <input
+              type="range"
+              min={10}
+              max={100}
+              step={10}
+              aria-label={t("session.monitor")}
+              value={Math.round(settings.monitorVolume * 100)}
+              onChange={(e) => updateSettings((s) => ({ ...s, monitorVolume: Number(e.target.value) / 100 }))}
+            />
+          )}
+          <Toggle
+            label={t("session.monitor")}
+            checked={settings.monitorVolume > 0}
+            onChange={(on) => updateSettings((s) => ({ ...s, monitorVolume: on ? 0.6 : 0 }))}
+          />
+        </SRow>
         {status.latency.lastMs !== null && (
           <SRow label={t("session.latency")} hint={t("session.latencyHint")}>
             <span className="num">

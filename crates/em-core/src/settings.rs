@@ -28,6 +28,8 @@ pub struct Settings {
     pub voice_source: VoiceSource,
     /// Forward the mic to the virtual mic while no session runs (FR-OUT-8).
     pub passthrough_when_idle: bool,
+    /// Hear translated speech on your own output device too, 0–1 (0 = off, FR-OUT-13).
+    pub monitor_volume: f32,
     /// "auto", "id" or "en".
     pub ui_language: String,
     pub overlay: OverlaySettings,
@@ -102,6 +104,7 @@ impl Default for Settings {
             pace: Pace::Live,
             voice_source: VoiceSource::System,
             passthrough_when_idle: true,
+            monitor_volume: 0.0,
             ui_language: "auto".into(),
             overlay: OverlaySettings::default(),
             hotkeys: default_hotkeys(),
@@ -121,6 +124,7 @@ impl Settings {
         let o = &mut self.overlay;
         o.opacity = if o.opacity.is_finite() { o.opacity.clamp(0.4, 0.9) } else { 0.72 };
         o.lines = o.lines.clamp(1, 5);
+        self.monitor_volume = if self.monitor_volume.is_finite() { self.monitor_volume.clamp(0.0, 1.0) } else { 0.0 };
         self.providers.context_utterances = self.providers.context_utterances.min(10);
         if self.providers.out_mt.is_empty() {
             self.providers.out_mt = "apple".into();

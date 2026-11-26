@@ -175,7 +175,9 @@ impl AppState {
             }
         }
         if slot.is_none() {
-            *slot = Some(crate::engine::AudioEngine::start(app.clone(), self.router.clone())?);
+            let engine = crate::engine::AudioEngine::start(app.clone(), self.router.clone())?;
+            engine.mixer.set_monitor_gain(self.settings.lock().monitor_volume);
+            *slot = Some(engine);
         }
         Ok(())
     }

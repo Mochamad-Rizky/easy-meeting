@@ -8,6 +8,10 @@ use parking_lot::Mutex;
 struct Buffers {
     passthrough: VecDeque<f32>,
     translation: VecDeque<f32>,
+    /// Copy of the translated audio for the user's own headphones (FR-OUT-13).
+    monitor: VecDeque<f32>,
+    /// 0 = monitor off.
+    monitor_gain: f32,
 }
 
 /// Shared between the audio threads and the session; cheap to clone.
@@ -31,7 +35,12 @@ impl OutputMixer {
     /// 100 ms at `device_hz` so the raw mic never lags.
     pub fn new(max_buffer_samples: usize, device_hz: u32) -> Self {
         Self {
-            inner: Arc::new(Mutex::new(Buffers { passthrough: VecDeque::new(), translation: VecDeque::new() })),
+            inner: Arc::new(Mutex::new(Buffers {
+                passthrough: VecDeque::new(),
+                translation: VecDeque::new(),
+                monitor: VecDeque::new(),
+                monitor_gain: 0.0,
+            })),
             max_translation: max_buffer_samples,
             max_passthrough: (device_hz / 10) as usize,
         }
@@ -46,7 +55,28 @@ impl OutputMixer {
     }
 
     pub fn cancel_translation(&self) {
-        self.inner.lock().translation.clear();
+        let mut b = self.inner.lock();
+        b.translation.clear();
+        b.monitor.clear();
+    }
+
+    /// Volume of the headphone copy of translated audio, 0–1 (0 turns it off).
+    pub fn set_monitor_gain(&self, gain: f32) {
+        let mut b = self.inner.lock();
+        b.monitor_gain = if gain.is_finite() { gain.clamp(0.0, 1.0) } else { 0.0 };
+        if b.monitor_gain == 0.0 {
+            b.monitor.clear();
+        }
+    }
+
+    /// Fill the monitor device buffer (same rate as the virtual mic); silence when off.
+    pub fn fill_monitor(&self, out: &mut [f32], channels: u16) {
+        let ch = channels.max(1) as usize;
+        let mut b = self.inner.lock();
+        let g = b.monitor_gain;
+        for frame in out.chunks_mut(ch) {
+            frame.fill(b.monitor.pop_front().unwrap_or(0.0) * g);
+        }
     }
 
     pub fn translation_pending(&self) -> usize {
@@ -61,9 +91,14 @@ impl OutputMixer {
     pub fn fill(&self, out: &mut [f32], channels: u16) {
         let ch = channels.max(1) as usize;
         let mut b = self.inner.lock();
+        let monitor = b.monitor_gain > 0.0;
         for frame in out.chunks_mut(ch) {
             let p = b.passthrough.pop_front().unwrap_or(0.0);
             let t = b.translation.pop_front().unwrap_or(0.0);
+            // Only what the meeting hears from translation, never the user's own mic.
+            if monitor && t != 0.0 && b.monitor.len() < 48_000 * 10 {
+                b.monitor.push_back(t);
+            }
             let v = (p + t).clamp(-1.0, 1.0);
             frame.fill(v);
         }
@@ -73,6 +108,31 @@ impl OutputMixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn monitor_copies_translation_only_when_on() {
+        let m = OutputMixer::new(48_000, 48_000);
+        m.push_passthrough(&[0.3, 0.3]);
+        m.push_translation(&[0.5, 0.5]);
+        let mut out = [0.0f32; 2];
+        m.fill(&mut out, 1);
+        let mut mon = [9.0f32; 2];
+        m.fill_monitor(&mut mon, 1);
+        assert_eq!(mon, [0.0, 0.0], "off by default");
+
+        m.set_monitor_gain(0.5);
+        m.push_passthrough(&[0.3, 0.3]);
+        m.push_translation(&[0.4, 0.4]);
+        m.fill(&mut out, 1);
+        let mut mon = [0.0f32; 4];
+        m.fill_monitor(&mut mon, 2);
+        assert_eq!(mon, [0.2, 0.2, 0.2, 0.2], "translation at half volume, no mic");
+        m.push_translation(&[0.4]);
+        m.fill(&mut out[..1], 1);
+        m.cancel_translation();
+        m.fill_monitor(&mut mon, 1);
+        assert_eq!(mon[0], 0.0, "cancel clears the monitor too");
+    }
 
     #[test]
     fn fill_sums_and_clamps() {

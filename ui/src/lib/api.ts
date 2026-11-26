@@ -262,6 +262,8 @@ export interface Settings {
   pace: Pace;
   voiceSource: VoiceSource;
   passthroughWhenIdle: boolean;
+  /** Hear translated speech on your own output too, 0–1 (0 = off). */
+  monitorVolume: number;
   uiLanguage: "auto" | "id" | "en";
   overlay: OverlaySettings;
   hotkeys: Record<string, string>;

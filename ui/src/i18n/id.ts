@@ -65,6 +65,8 @@ export const id = {
     myLangLive: "Saat sesi berjalan, Anda bisa beralih antara bahasa utama dan bahasa kedua (⌃⌥L).",
     whatTheyHear: "Yang didengar peserta",
     modeDisabled: "Pasang BlackHole untuk mengirim suara ke meeting.",
+    monitor: "Dengarkan suara terjemahan",
+    monitorHint: "Suara terjemahan dikirim ke BlackHole untuk meeting, bukan ke speaker Anda. Nyalakan ini untuk ikut mendengarnya di headphone.",
     mute: "Bisukan",
     unmute: "Nyalakan suara",
     mutedBadge: "Bisu: tidak ada suara yang dikirim",

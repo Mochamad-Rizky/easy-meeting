@@ -67,6 +67,8 @@ export const en: Messages = {
     myLangLive: "During a session you can switch between your main and second language (⌃⌥L).",
     whatTheyHear: "What participants hear",
     modeDisabled: "Install BlackHole to send audio to the meeting.",
+    monitor: "Hear the translated speech",
+    monitorHint: "Translated speech goes to BlackHole for the meeting, not to your speakers. Turn this on to hear it in your headphones too.",
     mute: "Mute",
     unmute: "Unmute",
     mutedBadge: "Muted: nothing is sent",
