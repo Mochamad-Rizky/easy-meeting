@@ -3,6 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Easy Meeting mendengarkan mikrofon untuk menerjemahkan ucapan Anda.</string>
+  <string>Easy Meeting listens to your microphone to translate what you say.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Easy Meeting captures the audio of your meeting app to show subtitles of what participants say. The audio is processed on this Mac.</string>
 </dict>
 </plist>

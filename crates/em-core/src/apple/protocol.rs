@@ -4,10 +4,33 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+/// Protocol version this app speaks; the helper reports its own in `ready`.
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// Whose speech a dictation stream carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stream {
+    /// The user's microphone.
+    #[default]
+    Me,
+    /// The meeting app, through the process tap.
+    Them,
+}
+
+/// A process playing audio, as seen by Core Audio.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AudioApp {
+    pub pid: i32,
+    pub bundle_id: String,
+    pub playing: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum HelperCommand {
     StartSpeech {
+        stream: Stream,
         locale: String,
         silence_ms: u32,
         soft_after_ms: u32,
@@ -18,7 +41,16 @@ pub enum HelperCommand {
     Audio {
         pcm: String,
     },
-    StopSpeech,
+    StopSpeech {
+        stream: Stream,
+    },
+    /// Tap what these apps play (bundle-id prefix or exact pid) into the `them` stream.
+    StartTap {
+        bundle_ids: Vec<String>,
+        pids: Vec<i32>,
+    },
+    StopTap,
+    ListAudioApps,
     Translate {
         id: u64,
         text: String,
@@ -36,12 +68,39 @@ pub enum HelperCommand {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum HelperEvent {
-    Ready,
+    Ready {
+        /// Missing in helpers older than version 2.
+        #[serde(default)]
+        protocol: u32,
+    },
+    SpeechReady {
+        stream: Stream,
+        locale: String,
+    },
+    SpeechDownload {
+        stream: Stream,
+        locale: String,
+        percent: u8,
+    },
     Partial {
+        #[serde(default)]
+        stream: Stream,
         text: String,
     },
     Final {
+        #[serde(default)]
+        stream: Stream,
         text: String,
+    },
+    TapStarted {
+        apps: Vec<String>,
+    },
+    TapStopped,
+    TapFailed {
+        message: String,
+    },
+    AudioApps {
+        apps: Vec<AudioApp>,
     },
     Translation {
         id: u64,
@@ -75,12 +134,19 @@ pub enum Pace {
 }
 
 /// Mirrors `SegmentConfig.phrase` / `.sentence` in the Swift helper.
-pub fn start_speech(locale: &str, pace: Pace) -> HelperCommand {
+pub fn start_speech(stream: Stream, locale: &str, pace: Pace) -> HelperCommand {
     let (silence_ms, soft_after_ms, soft_silence_ms, max_segment_ms) = match pace {
         Pace::Live => (180, 4_000, 120, 10_000),
         Pace::Sentence => (600, 10_000, 180, 15_000),
     };
-    HelperCommand::StartSpeech { locale: locale.into(), silence_ms, soft_after_ms, soft_silence_ms, max_segment_ms }
+    HelperCommand::StartSpeech {
+        stream,
+        locale: locale.into(),
+        silence_ms,
+        soft_after_ms,
+        soft_silence_ms,
+        max_segment_ms,
+    }
 }
 
 pub fn audio_command(samples: &[i16]) -> HelperCommand {
@@ -104,14 +170,20 @@ mod tests {
     fn commands_match_swift_names() {
         let j = |c: &HelperCommand| serde_json::to_string(c).unwrap();
         assert_eq!(
-            j(&start_speech("id-ID", Pace::Live)),
-            r#"{"cmd":"start_speech","locale":"id-ID","silence_ms":180,"soft_after_ms":4000,"soft_silence_ms":120,"max_segment_ms":10000}"#
+            j(&start_speech(Stream::Me, "id-ID", Pace::Live)),
+            r#"{"cmd":"start_speech","stream":"me","locale":"id-ID","silence_ms":180,"soft_after_ms":4000,"soft_silence_ms":120,"max_segment_ms":10000}"#
         );
         assert_eq!(
-            j(&start_speech("en-US", Pace::Sentence)),
-            r#"{"cmd":"start_speech","locale":"en-US","silence_ms":600,"soft_after_ms":10000,"soft_silence_ms":180,"max_segment_ms":15000}"#
+            j(&start_speech(Stream::Them, "en-US", Pace::Sentence)),
+            r#"{"cmd":"start_speech","stream":"them","locale":"en-US","silence_ms":600,"soft_after_ms":10000,"soft_silence_ms":180,"max_segment_ms":15000}"#
         );
-        assert_eq!(j(&HelperCommand::StopSpeech), r#"{"cmd":"stop_speech"}"#);
+        assert_eq!(j(&HelperCommand::StopSpeech { stream: Stream::Them }), r#"{"cmd":"stop_speech","stream":"them"}"#);
+        assert_eq!(
+            j(&HelperCommand::StartTap { bundle_ids: vec!["us.zoom.xos".into()], pids: vec![] }),
+            r#"{"cmd":"start_tap","bundle_ids":["us.zoom.xos"],"pids":[]}"#
+        );
+        assert_eq!(j(&HelperCommand::StopTap), r#"{"cmd":"stop_tap"}"#);
+        assert_eq!(j(&HelperCommand::ListAudioApps), r#"{"cmd":"list_audio_apps"}"#);
         assert_eq!(
             j(&HelperCommand::Translate { id: 7, text: "halo".into(), source: "id".into(), target: "ja".into() }),
             r#"{"cmd":"translate","id":7,"text":"halo","source":"id","target":"ja"}"#
@@ -133,9 +205,33 @@ mod tests {
     #[test]
     fn parses_swift_events() {
         let p = |s: &str| serde_json::from_str::<HelperEvent>(s).unwrap();
-        assert_eq!(p(r#"{"event":"ready"}"#), HelperEvent::Ready);
-        assert_eq!(p(r#"{"event":"final","text":"Baik"}"#), HelperEvent::Final { text: "Baik".into() });
-        assert_eq!(p(r#"{"event":"partial","text":"Ba"}"#), HelperEvent::Partial { text: "Ba".into() });
+        assert_eq!(p(r#"{"event":"ready"}"#), HelperEvent::Ready { protocol: 0 });
+        assert_eq!(p(r#"{"event":"ready","protocol":2}"#), HelperEvent::Ready { protocol: 2 });
+        assert_eq!(
+            p(r#"{"event":"final","text":"Baik"}"#),
+            HelperEvent::Final { stream: Stream::Me, text: "Baik".into() }
+        );
+        assert_eq!(
+            p(r#"{"event":"partial","stream":"them","text":"は"}"#),
+            HelperEvent::Partial { stream: Stream::Them, text: "は".into() }
+        );
+        assert_eq!(
+            p(r#"{"event":"speech_ready","stream":"them","locale":"ja-JP"}"#),
+            HelperEvent::SpeechReady { stream: Stream::Them, locale: "ja-JP".into() }
+        );
+        assert_eq!(
+            p(r#"{"event":"tap_started","apps":["us.zoom.xos"]}"#),
+            HelperEvent::TapStarted { apps: vec!["us.zoom.xos".into()] }
+        );
+        assert_eq!(p(r#"{"event":"tap_failed","message":"no"}"#), HelperEvent::TapFailed { message: "no".into() });
+        assert_eq!(
+            p(r#"{"event":"speech_download","stream":"them","locale":"ja-JP","percent":40}"#),
+            HelperEvent::SpeechDownload { stream: Stream::Them, locale: "ja-JP".into(), percent: 40 }
+        );
+        assert_eq!(
+            p(r#"{"event":"audio_apps","apps":[{"bundle_id":"us.zoom.xos","pid":7,"playing":true}]}"#),
+            HelperEvent::AudioApps { apps: vec![AudioApp { pid: 7, bundle_id: "us.zoom.xos".into(), playing: true }] }
+        );
         assert_eq!(
             p(r#"{"event":"translation","id":7,"text":"はい"}"#),
             HelperEvent::Translation { id: 7, text: "はい".into() }

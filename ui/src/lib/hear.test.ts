@@ -21,6 +21,8 @@ const base: AppStatus = {
   privateMode: false,
   liveProvider: null,
   usage: { mtChars: {}, ttsChars: {}, s2sSeconds: {} },
+  subtitles: { state: "off" },
+  dictationDownload: null,
 };
 const s = (patch: Partial<AppStatus>): AppStatus => ({ ...base, ...patch });
 

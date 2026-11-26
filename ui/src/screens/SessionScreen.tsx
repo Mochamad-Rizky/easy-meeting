@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
+import { Confirm, Toggle } from "../components/ui";
 import { ArrowLeftRight, Square } from "lucide-react";
 import { Badge, Banner, Button, Group, Segmented, SRow, type Tone } from "../components/ui";
 import { Utterance } from "../components/Utterance";
 import { useI18n } from "../i18n";
 import {
   cancelPlayback,
+  meetingApps,
+  setSubtitles,
+  type MeetingApp,
   setMode,
   setMuted,
   setPace,
@@ -42,6 +46,11 @@ export default function SessionScreen({ status, setStatus, settings, lines, navi
   const [myLang, setMyLang] = useState<Lang>(settings.myLang);
   const [theirLang, setTheirLang] = useState<Lang>(settings.theirLang);
   const [busy, setBusy] = useState(false);
+  const [apps, setApps] = useState<MeetingApp[]>([]);
+  const [remind, setRemind] = useState(false);
+  useEffect(() => {
+    meetingApps().then(setApps).catch(() => setApps([]));
+  }, []);
 
   useEffect(() => {
     if (!running) {
@@ -141,7 +150,11 @@ export default function SessionScreen({ status, setStatus, settings, lines, navi
           )}
         </div>
         <p className="hint below">
-          {running ? t("session.myLangLive") : "\u00a0"}
+          {status.dictationDownload !== null
+            ? t("dictation.downloading", { lang: t(`langs.${status.myLang}`), percent: status.dictationDownload })
+            : running
+              ? t("session.myLangLive")
+              : "\u00a0"}
         </p>
       </Group>
 
@@ -184,6 +197,33 @@ export default function SessionScreen({ status, setStatus, settings, lines, navi
         </SRow>
       </Group>
 
+      <Group title={t("subtitles.title")}>
+        <SRow label={t("subtitles.toggle")} hint={t("subtitles.hint")}>
+          <Toggle
+            label={t("subtitles.toggle")}
+            checked={settings.subtitles.enabled}
+            onChange={(on) =>
+              on && !settings.subtitles.remindedAt ? setRemind(true) : apply(() => setSubtitles(on, settings.subtitles.source))
+            }
+          />
+        </SRow>
+        <SRow label={t("subtitles.source")} hint={subtitleStatus(status, t)}>
+          <select
+            className="select"
+            aria-label={t("subtitles.source")}
+            value={settings.subtitles.source}
+            onChange={(e) => apply(() => setSubtitles(settings.subtitles.enabled, e.target.value))}
+          >
+            <option value="auto">{t("subtitles.auto")}</option>
+            {apps.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </SRow>
+      </Group>
+
       <Group>
         <SRow label={t("nav.models")} hint={modelSummary}>
           {status.cloudActive && !status.privateMode && <Badge tone="warn">{t("overlay.chip.cloud")}</Badge>}
@@ -202,6 +242,17 @@ export default function SessionScreen({ status, setStatus, settings, lines, navi
           </div>
         )}
       </Group>
+      <Confirm
+        open={remind}
+        title={t("subtitles.reminderTitle")}
+        body={t("subtitles.reminderBody")}
+        confirmLabel={t("subtitles.reminderConfirm")}
+        onCancel={() => setRemind(false)}
+        onConfirm={() => {
+          setRemind(false);
+          apply(() => setSubtitles(true, settings.subtitles.source));
+        }}
+      />
       {lines.length > 0 && (
         <div className="row">
           <span className="spacer" />
@@ -210,4 +261,21 @@ export default function SessionScreen({ status, setStatus, settings, lines, navi
       )}
     </div>
   );
+}
+
+function subtitleStatus(status: ScreenProps["status"], t: ReturnType<typeof useI18n>["t"]): string {
+  const lang = t(`langs.${status.theirLang}`);
+  const s = status.subtitles;
+  switch (s.state) {
+    case "off":
+      return t("subtitles.state.off");
+    case "starting":
+      return t("subtitles.state.starting", { lang });
+    case "downloading":
+      return t("subtitles.state.downloading", { lang, percent: s.percent });
+    case "waiting":
+      return t("subtitles.state.waiting");
+    case "listening":
+      return t("subtitles.state.listening", { apps: s.apps.join(", ") });
+  }
 }

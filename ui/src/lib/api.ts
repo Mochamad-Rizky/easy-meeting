@@ -89,7 +89,26 @@ export interface AppStatus {
   /** Speech-to-speech provider driving the session. */
   liveProvider: string | null;
   usage: Usage;
+  subtitles: SubtitleState;
+  /** Download progress (%) of the user's dictation model, while it downloads. */
+  dictationDownload: number | null;
 }
+
+export type SubtitleState =
+  | { state: "off" }
+  | { state: "starting" }
+  | { state: "downloading"; percent: number }
+  | { state: "waiting" }
+  | { state: "listening"; apps: string[] };
+
+export interface MeetingApp {
+  id: string;
+  name: string;
+  bundlePrefixes: string[];
+}
+
+export const setSubtitles = (enabled: boolean, source: string) => invoke<AppStatus>("set_subtitles", { enabled, source });
+export const meetingApps = () => invoke<MeetingApp[]>("meeting_apps");
 
 export interface Usage {
   mtChars: Record<string, number>;
@@ -240,6 +259,7 @@ export interface Settings {
   cloneConsentAt: string | null;
   onboardingDone: boolean;
   providers: ProviderSettings;
+  subtitles: { enabled: boolean; source: string; remindedAt: string | null };
 }
 
 export const getSettings = () => invoke<Settings>("get_settings");

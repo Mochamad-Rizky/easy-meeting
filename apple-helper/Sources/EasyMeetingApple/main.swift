@@ -20,6 +20,8 @@ let out = Output()
 // MARK: - Speech recognition
 
 actor Dictation {
+    private let who: SpeechStream
+    init(stream: SpeechStream) { self.who = stream }
     private var transcriber: DictationTranscriber?
     private var analyzer: SpeechAnalyzer?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
@@ -36,6 +38,21 @@ actor Dictation {
                                      transcriptionOptions: [.punctuation], reportingOptions: [.volatileResults],
                                      attributeOptions: [])
         if let req = try await AssetInventory.assetInstallationRequest(supporting: [t]) {
+            // Report download progress so the app can show it (UI spec §7.2).
+            let who = self.who
+            let progress = req.progress
+            let reporter = Task {
+                var last = -1
+                while !Task.isCancelled {
+                    let pct = Int((progress.fractionCompleted * 100).rounded())
+                    if pct != last {
+                        last = pct
+                        await out.send(.speechDownload(stream: who, locale: locale, percent: pct))
+                    }
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+            defer { reporter.cancel() }
             try await req.downloadAndInstall()
         }
         let a = SpeechAnalyzer(modules: [t])
@@ -54,7 +71,7 @@ actor Dictation {
                 for try await r in t.results {
                     let text = String(r.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else { continue }
-                    await out.send(r.isFinal ? .final(text: text) : .partial(text: text))
+                    await out.send(r.isFinal ? .final(stream: who, text: text) : .partial(stream: who, text: text))
                 }
             } catch {
                 await out.send(.error(id: nil, message: "dictation: \(error.localizedDescription)"))
@@ -157,14 +174,24 @@ final class Speaker: @unchecked Sendable {
 
 // MARK: - Main loop
 
-let dictation = Dictation()
+let dictationMe = Dictation(stream: .me)
+let dictationThem = Dictation(stream: .them)
+func dictation(_ s: SpeechStream) -> Dictation { s == .me ? dictationMe : dictationThem }
 @MainActor let translator = Translator()
 let speaker = Speaker()
+let tap = AudioTap()
+let tapControl = DispatchQueue(label: "easymeeting.tap.control")
+
+/// Tap audio arrives on a Core Audio queue; this keeps it in order into the actor.
+let (tapAudio, tapAudioIn) = AsyncStream<[Int16]>.makeStream(bufferingPolicy: .bufferingNewest(200))
 
 @main
 struct Main {
     static func main() async {
         await out.send(.ready)
+        Task {
+            for await samples in tapAudio { await dictationThem.feed(samples) }
+        }
         do {
             for try await line in FileHandle.standardInput.bytes.lines {
                 let cmd: Command
@@ -173,14 +200,41 @@ struct Main {
                     continue
                 }
                 switch cmd {
-                case .startSpeech(let locale, let config):
-                    do { try await dictation.start(locale: locale, config: config) } catch {
-                        await out.send(.error(id: nil, message: "dictation \(locale): \(error.localizedDescription)"))
+                case .startSpeech(let stream, let locale, let config):
+                    // Starting can download a dictation model for minutes; the other stream and
+                    // translations must keep working meanwhile. Audio sent before it is ready is dropped.
+                    Task {
+                        do {
+                            try await dictation(stream).start(locale: locale, config: config)
+                            await out.send(.speechReady(stream: stream, locale: locale))
+                        } catch {
+                            await out.send(.error(id: nil, message: "dictation \(stream.rawValue) \(locale): \(error.localizedDescription)"))
+                        }
                     }
-                case .audio(let samples):
-                    await dictation.feed(samples)
-                case .stopSpeech:
-                    await dictation.stop()
+                case .audio(let stream, let samples):
+                    await dictation(stream).feed(samples)
+                case .stopSpeech(let stream):
+                    await dictation(stream).stop()
+                case .startTap(let bundleIds, let pids):
+                    // Creating a tap can wait on the System Audio Recording permission prompt;
+                    // never block the command loop (the user's own dictation must keep flowing).
+                    // Core Audio control calls stay on one plain dispatch queue, outside Swift tasks.
+                    tapControl.async {
+                        do {
+                            let apps = try tap.start(bundleIds: bundleIds, pids: pids) { tapAudioIn.yield($0) }
+                            Task { await out.send(.tapStarted(apps: apps)) }
+                        } catch {
+                            let message = error.localizedDescription
+                            Task { await out.send(.tapFailed(message: message)) }
+                        }
+                    }
+                case .stopTap:
+                    tapControl.async {
+                        tap.stop()
+                        Task { await out.send(.tapStopped) }
+                    }
+                case .listAudioApps:
+                    await out.send(.audioApps(listAudioProcesses().map(\.app)))
                 case .translate(let id, let text, let source, let target):
                     Task {
                         do { await out.send(.translation(id: id, text: try await translator.translate(text, from: source, to: target))) } catch {
@@ -196,7 +250,9 @@ struct Main {
         } catch {
             await out.send(.error(id: nil, message: "stdin: \(error.localizedDescription)"))
         }
-        await dictation.stop()
+        tapControl.sync { tap.stop() }
+        await dictationMe.stop()
+        await dictationThem.stop()
         exit(0)
     }
 }

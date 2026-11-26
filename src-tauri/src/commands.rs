@@ -37,6 +37,8 @@ pub struct AppStatus {
     /// Speech-to-speech provider driving the session, if any.
     pub live_provider: Option<String>,
     pub usage: em_core::provider::Usage,
+    pub subtitles: em_core::incoming::SubtitleState,
+    pub dictation_download: Option<u8>,
 }
 
 pub fn build_status(
@@ -66,6 +68,8 @@ pub fn build_status(
         private_mode: ps.private_mode,
         live_provider: rt.live_provider.clone(),
         usage,
+        subtitles: rt.subtitles.clone(),
+        dictation_download: rt.dictation_download,
     }
 }
 
@@ -412,6 +416,43 @@ pub fn open_provider_link(id: String, link: String) -> AppResult<()> {
     }
     std::process::Command::new("open").arg(url).spawn().or_code(ErrorCode::Internal)?;
     Ok(())
+}
+
+/// Turn participants' subtitles on or off, or change the meeting app, even mid-session.
+#[tauri::command]
+pub fn set_subtitles(app: AppHandle, state: State<'_, AppState>, enabled: bool, source: String) -> AppStatus {
+    let saved = state.update_settings(|s| {
+        s.subtitles.enabled = enabled;
+        s.subtitles.source = source;
+        if enabled && s.subtitles.reminded_at.is_none() {
+            s.subtitles.reminded_at = Some(now_rfc3339());
+        }
+    });
+    let helper = state.helper.lock().clone();
+    if let Some(h) = helper {
+        h.stop_tap();
+        if enabled {
+            let lang = state.router.lock().their_lang.clone();
+            crate::outgoing::start_subtitles(&h, &lang, *state.pace.lock());
+            state.runtime.lock().subtitles = em_core::incoming::SubtitleState::Starting;
+        } else {
+            h.stop_them_speech();
+            state.runtime.lock().subtitles = em_core::incoming::SubtitleState::Off;
+        }
+    }
+    let _ = app.emit("settings", &saved);
+    publish(&app, &state)
+}
+
+fn now_rfc3339() -> String {
+    let ms = em_core::transcript::now_ms();
+    format!("unix-ms:{ms}")
+}
+
+/// Meeting apps the subtitle source picker offers.
+#[tauri::command]
+pub fn meeting_apps() -> Vec<em_core::incoming::MeetingApp> {
+    em_core::incoming::MEETING_APPS.to_vec()
 }
 
 /// Force every stage to local providers right now (FR-PRV-14).

@@ -62,6 +62,9 @@ export default function DevicesScreen({ status, settings, updateSettings, run }:
         <SRow label={t("devices.micPermission")}>
           <Button onClick={() => run(() => openSystemSettings("microphone"))}>{t("devices.openSettings")}</Button>
         </SRow>
+        <SRow label={t("subtitles.permission")} hint={t("subtitles.permissionHint")}>
+          <Button onClick={() => run(() => openSystemSettings("audioCapture"))}>{t("devices.openSettings")}</Button>
+        </SRow>
       </Group>
     </div>
   );

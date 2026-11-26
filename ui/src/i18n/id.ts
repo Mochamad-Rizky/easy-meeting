@@ -317,6 +317,27 @@ export const id = {
     summaryLive: "Speech-to-speech: {s2s}",
     open: "Atur model AI",
   },
+  subtitles: {
+    title: "Subtitle peserta",
+    toggle: "Tampilkan subtitle ucapan peserta",
+    hint: "Audio aplikasi meeting ditangkap di Mac ini dan diterjemahkan ke bahasa Anda. Butuh izin Rekam Audio Sistem.",
+    source: "Aplikasi meeting",
+    auto: "Otomatis (semua aplikasi meeting)",
+    state: {
+      off: "Mati",
+      starting: "Menyiapkan dikte {lang}…",
+      downloading: "Mengunduh model dikte {lang}… {percent}%",
+      waiting: "Menunggu aplikasi meeting memutar suara…",
+      listening: "Mendengarkan {apps}",
+    },
+    reminderTitle: "Tampilkan subtitle peserta?",
+    reminderBody:
+      "Easy Meeting akan menangkap audio aplikasi meeting di Mac ini untuk membuat subtitle. Menyimpan transkrip ucapan orang lain bisa memerlukan persetujuan mereka, tergantung hukum yang berlaku.",
+    reminderConfirm: "Nyalakan",
+    permission: "Rekam Audio Sistem",
+    permissionHint: "Dibutuhkan untuk subtitle peserta.",
+  },
+  dictation: { downloading: "Mengunduh model dikte {lang}… {percent}%" },
   errors: {
     UNSUPPORTED_LANGUAGE: "Pasangan bahasa ini belum didukung.",
     AUDIO_OPEN: "Perangkat audio tidak bisa dibuka.",

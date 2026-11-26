@@ -318,6 +318,27 @@ export const en: Messages = {
     summaryLive: "Speech-to-speech: {s2s}",
     open: "Set up AI models",
   },
+  subtitles: {
+    title: "Participant subtitles",
+    toggle: "Show subtitles of what participants say",
+    hint: "The meeting app's audio is captured on this Mac and translated into your language. Needs the System Audio Recording permission.",
+    source: "Meeting app",
+    auto: "Automatic (every meeting app)",
+    state: {
+      off: "Off",
+      starting: "Preparing {lang} dictation…",
+      downloading: "Downloading the {lang} dictation model… {percent}%",
+      waiting: "Waiting for a meeting app to play audio…",
+      listening: "Listening to {apps}",
+    },
+    reminderTitle: "Show participant subtitles?",
+    reminderBody:
+      "Easy Meeting will capture your meeting app's audio on this Mac to create subtitles. Saving transcripts of other people's speech may require their consent, depending on the law that applies.",
+    reminderConfirm: "Turn on",
+    permission: "System Audio Recording",
+    permissionHint: "Needed for participant subtitles.",
+  },
+  dictation: { downloading: "Downloading the {lang} dictation model… {percent}%" },
   errors: {
     UNSUPPORTED_LANGUAGE: "This language pair is not supported yet.",
     AUDIO_OPEN: "The audio device could not be opened.",

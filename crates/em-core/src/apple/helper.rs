@@ -12,12 +12,30 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 
-use super::protocol::{audio_command, decode_pcm, start_speech, HelperCommand, HelperEvent, Pace};
+use super::protocol::{
+    audio_command, decode_pcm, start_speech, AudioApp, HelperCommand, HelperEvent, Pace, Stream, PROTOCOL_VERSION,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeechEvent {
+    /// The user's speech (mic stream).
     Partial(String),
     Final(String),
+    /// Participants' speech (process-tap stream).
+    ThemPartial(String),
+    ThemFinal(String),
+    SpeechReady {
+        stream: Stream,
+    },
+    /// A dictation model is downloading (first use of a language).
+    SpeechDownload {
+        stream: Stream,
+        percent: u8,
+    },
+    TapStarted(Vec<String>),
+    TapStopped,
+    TapFailed(String),
+    AudioApps(Vec<AudioApp>),
     /// System-voice PCM16 mono at `rate` Hz for `speak` request `id`.
     Audio {
         id: u64,
@@ -77,9 +95,22 @@ impl AppleHelper {
                     continue;
                 };
                 let out = match ev {
-                    HelperEvent::Ready => None,
-                    HelperEvent::Partial { text } => Some(SpeechEvent::Partial(text)),
-                    HelperEvent::Final { text } => Some(SpeechEvent::Final(text)),
+                    HelperEvent::Ready { protocol } if protocol < PROTOCOL_VERSION => Some(SpeechEvent::Error(
+                        format!("helper protocol {protocol}, app needs {PROTOCOL_VERSION}: rebuild apple-helper"),
+                    )),
+                    HelperEvent::Ready { .. } => None,
+                    HelperEvent::SpeechReady { stream, .. } => Some(SpeechEvent::SpeechReady { stream }),
+                    HelperEvent::SpeechDownload { stream, percent, .. } => {
+                        Some(SpeechEvent::SpeechDownload { stream, percent })
+                    }
+                    HelperEvent::Partial { stream: Stream::Me, text } => Some(SpeechEvent::Partial(text)),
+                    HelperEvent::Final { stream: Stream::Me, text } => Some(SpeechEvent::Final(text)),
+                    HelperEvent::Partial { stream: Stream::Them, text } => Some(SpeechEvent::ThemPartial(text)),
+                    HelperEvent::Final { stream: Stream::Them, text } => Some(SpeechEvent::ThemFinal(text)),
+                    HelperEvent::TapStarted { apps } => Some(SpeechEvent::TapStarted(apps)),
+                    HelperEvent::TapStopped => Some(SpeechEvent::TapStopped),
+                    HelperEvent::TapFailed { message } => Some(SpeechEvent::TapFailed(message)),
+                    HelperEvent::AudioApps { apps } => Some(SpeechEvent::AudioApps(apps)),
                     HelperEvent::Translation { id, text } => {
                         if let Some(s) = p.lock().remove(&id) {
                             let _ = s.send(Ok(text));
@@ -118,13 +149,35 @@ impl AppleHelper {
         }
     }
 
-    /// (Re)start dictation; also used to switch language or pace mid-session.
+    /// (Re)start the user's dictation; also used to switch language or pace mid-session.
     pub fn start_speech(&self, locale: &str, pace: Pace) {
-        self.send(&start_speech(locale, pace));
+        self.send(&start_speech(Stream::Me, locale, pace));
     }
 
     pub fn stop_speech(&self) {
-        self.send(&HelperCommand::StopSpeech);
+        self.send(&HelperCommand::StopSpeech { stream: Stream::Me });
+    }
+
+    /// Dictation of participants' speech, fed by the process tap.
+    pub fn start_them_speech(&self, locale: &str, pace: Pace) {
+        self.send(&start_speech(Stream::Them, locale, pace));
+    }
+
+    pub fn stop_them_speech(&self) {
+        self.send(&HelperCommand::StopSpeech { stream: Stream::Them });
+    }
+
+    /// Tap the audio of these apps (bundle-id prefixes) or processes into the `them` stream.
+    pub fn start_tap(&self, bundle_ids: &[String], pids: &[i32]) {
+        self.send(&HelperCommand::StartTap { bundle_ids: bundle_ids.to_vec(), pids: pids.to_vec() });
+    }
+
+    pub fn stop_tap(&self) {
+        self.send(&HelperCommand::StopTap);
+    }
+
+    pub fn list_audio_apps(&self) {
+        self.send(&HelperCommand::ListAudioApps);
     }
 
     /// PCM16 mono 16 kHz from the mic.
@@ -139,11 +192,11 @@ impl AppleHelper {
         self.send(&HelperCommand::Translate { id, text: text.into(), source: source.into(), target: target.into() });
         match tokio::time::timeout(TRANSLATE_TIMEOUT, r).await {
             Ok(Ok(Ok(t))) => Ok(t),
-            Ok(Ok(Err(e))) => anyhow::bail!("terjemahan gagal: {e}"),
+            Ok(Ok(Err(e))) => anyhow::bail!("translation failed: {e}"),
             Ok(Err(_)) => anyhow::bail!("helper exited"),
             Err(_) => {
                 self.pending.lock().remove(&id);
-                anyhow::bail!("terjemahan timeout")
+                anyhow::bail!("translation timed out")
             }
         }
     }

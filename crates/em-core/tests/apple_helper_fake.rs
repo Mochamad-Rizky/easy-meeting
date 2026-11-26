@@ -8,7 +8,7 @@ use em_core::apple::protocol::Pace;
 const FAKE: &str = r#"
 import json, sys
 def out(o): print(json.dumps(o), flush=True)
-out({"event": "ready"})
+out({"event": "ready", "protocol": int(sys.argv[1]) if len(sys.argv) > 1 else 2})
 audio = 0
 for line in sys.stdin:
     c = json.loads(line)
@@ -23,7 +23,14 @@ for line in sys.stdin:
         out({"event": "speech_audio", "id": c["id"], "pcm": "AQD+/w==", "rate": 22050})
         out({"event": "speech_done", "id": c["id"]})
     elif c["cmd"] == "start_speech":
-        out({"event": "partial", "text": "locale=" + c["locale"]})
+        if c.get("stream") == "them": out({"event": "speech_ready", "stream": "them", "locale": c["locale"]})
+        else: out({"event": "partial", "text": "locale=" + c["locale"]})
+    elif c["cmd"] == "start_tap":
+        if c["bundle_ids"] == ["none"]: out({"event": "tap_failed", "message": "no matching audio process"})
+        else:
+            out({"event": "tap_started", "apps": c["bundle_ids"]})
+            out({"event": "partial", "stream": "them", "text": "明日"})
+            out({"event": "final", "stream": "them", "text": "明日送ります"})
 "#;
 
 fn fake() -> (PathBuf, PathBuf) {
@@ -149,4 +156,28 @@ async fn real_helper_dictation_translation_and_voice() {
     println!("system voice samples: {got}");
     assert!(got > 10_000);
     let _ = std::fs::remove_file(&wav);
+}
+
+#[tokio::test]
+async fn participant_stream_and_tap_events() {
+    let (py, script) = fake();
+    let (h, mut rx) = AppleHelper::spawn(&py, &[script.to_str().unwrap()]).unwrap();
+    h.start_them_speech("ja-JP", Pace::Sentence);
+    assert_eq!(next(&mut rx).await, SpeechEvent::SpeechReady { stream: em_core::apple::protocol::Stream::Them });
+    h.start_tap(&["us.zoom.xos".into()], &[]);
+    assert_eq!(next(&mut rx).await, SpeechEvent::TapStarted(vec!["us.zoom.xos".into()]));
+    assert_eq!(next(&mut rx).await, SpeechEvent::ThemPartial("明日".into()));
+    assert_eq!(next(&mut rx).await, SpeechEvent::ThemFinal("明日送ります".into()));
+    h.start_tap(&["none".into()], &[]);
+    assert_eq!(next(&mut rx).await, SpeechEvent::TapFailed("no matching audio process".into()));
+}
+
+#[tokio::test]
+async fn old_helper_protocol_is_reported() {
+    let (py, script) = fake();
+    let (_h, mut rx) = AppleHelper::spawn(&py, &[script.to_str().unwrap(), "1"]).unwrap();
+    match next(&mut rx).await {
+        SpeechEvent::Error(m) => assert!(m.contains("protocol 1"), "{m}"),
+        other => panic!("{other:?}"),
+    }
 }

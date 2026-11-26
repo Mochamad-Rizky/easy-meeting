@@ -23,6 +23,8 @@ const status: AppStatus = {
   privateMode: false,
   liveProvider: null,
   usage: { mtChars: {}, ttsChars: {}, s2sSeconds: {} },
+  subtitles: { state: "off" },
+  dictationDownload: null,
 };
 const settings = {
   uiLanguage: "id",

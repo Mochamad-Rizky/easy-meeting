@@ -110,6 +110,8 @@ pub fn run() {
             commands::test_provider,
             commands::set_private_mode,
             commands::open_provider_link,
+            commands::set_subtitles,
+            commands::meeting_apps,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Easy Meeting")

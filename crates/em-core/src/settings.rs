@@ -38,6 +38,8 @@ pub struct Settings {
     pub onboarding_done: bool,
     /// Which provider runs each stage, consents, and per-provider options (FR-PRV).
     pub providers: crate::provider::ProviderSettings,
+    /// Live subtitles of what participants say (FR-IN).
+    pub subtitles: crate::incoming::SubtitleSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -106,6 +108,7 @@ impl Default for Settings {
             clone_consent_at: None,
             onboarding_done: false,
             providers: Default::default(),
+            subtitles: Default::default(),
         }
     }
 }

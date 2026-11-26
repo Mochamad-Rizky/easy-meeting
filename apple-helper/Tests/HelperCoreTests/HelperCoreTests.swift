@@ -4,25 +4,39 @@ import Testing
 
 @Test func decodesCommands() throws {
     let d = { (s: String) in try JSONDecoder().decode(Command.self, from: Data(s.utf8)) }
-    #expect(try d(#"{"cmd":"start_speech","locale":"id-ID"}"#) == .startSpeech(locale: "id-ID", config: .sentence))
+    #expect(try d(#"{"cmd":"start_speech","locale":"id-ID"}"#) == .startSpeech(stream: .me, locale: "id-ID", config: .sentence))
     #expect(try d(#"{"cmd":"start_speech","locale":"id-ID","silence_ms":180,"soft_after_ms":4000,"soft_silence_ms":120,"max_segment_ms":10000}"#)
-        == .startSpeech(locale: "id-ID", config: .phrase))
-    #expect(try d(#"{"cmd":"stop_speech"}"#) == .stopSpeech)
+        == .startSpeech(stream: .me, locale: "id-ID", config: .phrase))
+    #expect(try d(#"{"cmd":"start_speech","stream":"them","locale":"ja-JP"}"#) == .startSpeech(stream: .them, locale: "ja-JP", config: .sentence))
+    #expect(try d(#"{"cmd":"stop_speech"}"#) == .stopSpeech(stream: .me))
+    #expect(try d(#"{"cmd":"stop_speech","stream":"them"}"#) == .stopSpeech(stream: .them))
+    #expect(try d(#"{"cmd":"start_tap","bundle_ids":["us.zoom.xos"]}"#) == .startTap(bundleIds: ["us.zoom.xos"], pids: []))
+    #expect(try d(#"{"cmd":"start_tap","pids":[42]}"#) == .startTap(bundleIds: [], pids: [42]))
+    #expect(try d(#"{"cmd":"stop_tap"}"#) == .stopTap)
+    #expect(try d(#"{"cmd":"list_audio_apps"}"#) == .listAudioApps)
     #expect(try d(#"{"cmd":"translate","id":7,"text":"halo","source":"id","target":"ja"}"#)
         == .translate(id: 7, text: "halo", source: "id", target: "ja"))
     #expect(try d(#"{"cmd":"speak","id":3,"text":"はい","lang":"ja"}"#) == .speak(id: 3, text: "はい", lang: "ja"))
     #expect(try d(#"{"cmd":"cancel_speak"}"#) == .cancelSpeak)
-    #expect(try d(#"{"cmd":"audio","pcm":"AQD+/w=="}"#) == .audio(samples: [1, -2]))
+    #expect(try d(#"{"cmd":"audio","pcm":"AQD+/w=="}"#) == .audio(stream: .me, samples: [1, -2]))
     #expect(throws: (any Error).self) { try d(#"{"cmd":"nope"}"#) }
 }
 
 @Test func encodesEventsAsOneLine() throws {
-    #expect(Event.final(text: "Baik").jsonLine() == #"{"event":"final","text":"Baik"}"#)
+    #expect(Event.ready.jsonLine() == #"{"event":"ready","protocol":2}"#)
+    #expect(Event.speechReady(stream: .them, locale: "ja-JP").jsonLine() == #"{"event":"speech_ready","stream":"them","locale":"ja-JP"}"#)
+    #expect(Event.speechDownload(stream: .them, locale: "ja-JP", percent: 40).jsonLine()
+        == #"{"event":"speech_download","stream":"them","locale":"ja-JP","percent":40}"#)
+    #expect(Event.final(stream: .me, text: "Baik").jsonLine() == #"{"event":"final","stream":"me","text":"Baik"}"#)
+    #expect(Event.partial(stream: .them, text: "はい").jsonLine() == #"{"event":"partial","stream":"them","text":"はい"}"#)
+    #expect(Event.tapStarted(apps: ["us.zoom.xos"]).jsonLine() == #"{"event":"tap_started","apps":["us.zoom.xos"]}"#)
+    #expect(Event.audioApps([AudioApp(pid: 7, bundleId: "us.zoom.xos", playing: true)]).jsonLine()
+        == #"{"event":"audio_apps","apps":[{"bundle_id":"us.zoom.xos","pid":7,"playing":true}]}"#)
     #expect(Event.translation(id: 7, text: "はい").jsonLine() == #"{"event":"translation","id":7,"text":"はい"}"#)
     #expect(Event.speechAudio(id: 3, samples: [1, -2], rate: 22050).jsonLine()
         == #"{"event":"speech_audio","id":3,"pcm":"AQD+/w==","rate":22050}"#)
     #expect(Event.error(id: nil, message: "x\ny").jsonLine() == #"{"event":"error","message":"x\ny"}"#)
-    #expect(!Event.partial(text: "a\nb").jsonLine().contains("\n"))
+    #expect(!Event.partial(stream: .me, text: "a\nb").jsonLine().contains("\n"))
 }
 
 @Test func floatToPCM16Clips() {

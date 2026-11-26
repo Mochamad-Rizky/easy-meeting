@@ -289,6 +289,52 @@ fn start_live(
     }))
 }
 
+/// Start dictation of participants' speech; the tap starts once it is ready.
+pub fn start_subtitles(helper: &AppleHelper, their_lang: &str, pace: em_core::apple::protocol::Pace) {
+    helper.start_them_speech(speech_locale(their_lang), pace);
+}
+
+/// A finished participant utterance waiting for translation into the user's language.
+struct ThemUtterance {
+    id: u64,
+    at: u64,
+    text: String,
+}
+
+/// Translates participants' speech one at a time (subtitles only, never spoken).
+async fn subtitle_worker(app: AppHandle, helper: Arc<AppleHelper>, mut rx: mpsc::UnboundedReceiver<ThemUtterance>) {
+    let mut context: std::collections::VecDeque<String> = Default::default();
+    while let Some(u) = rx.recv().await {
+        let state = app.state::<AppState>();
+        let (source, target) = {
+            let r = state.router.lock();
+            (r.their_lang.clone(), r.my_lang.clone())
+        };
+        let keep = state.settings.lock().providers.context_utterances as usize;
+        let ctx: Vec<String> = context.iter().cloned().collect();
+        let line = TranscriptLine::new(u.id, Direction::Them, u.text.clone(), u.at);
+        let line = if source == target {
+            line.with(LineStatus::Done, u.text.clone())
+        } else {
+            match crate::providers::translate_text(&app, &helper, &u.text, &source, &target, &ctx).await {
+                Ok(t) => line.with(LineStatus::Done, t),
+                Err(e) => {
+                    tracing::warn!("subtitle translation failed: {e}");
+                    line.with(LineStatus::Failed, "")
+                }
+            }
+        };
+        let _ = app.emit("transcript", &line);
+        context.push_back(u.text);
+        while context.len() > keep {
+            context.pop_front();
+        }
+    }
+}
+
+/// Retry the tap while no meeting app is playing (it may open after the session starts).
+const TAP_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct OutgoingSession {
     sink: AudioSink,
     stop_tx: oneshot::Sender<()>,
@@ -359,12 +405,20 @@ impl OutgoingSession {
         let worker_task =
             tauri::async_runtime::spawn(translate_worker(app.clone(), helper.clone(), speaker.clone(), utter_rx));
         let live_task = start_live(&app, &cfg, engine, helper.clone(), clone_tx);
+        let (them_tx, them_rx) = mpsc::unbounded_channel::<ThemUtterance>();
+        let subtitle_task = tauri::async_runtime::spawn(subtitle_worker(app.clone(), helper.clone(), them_rx));
+        if state.settings.lock().subtitles.enabled {
+            start_subtitles(&helper, &cfg.their_lang, pace);
+            state.runtime.lock().subtitles = em_core::incoming::SubtitleState::Starting;
+        }
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
         let session_app = app.clone();
         let events_task = tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
             let mut line_id = next_line_id();
             let mut line_at: Option<u64> = None;
+            let mut them_id = next_line_id();
+            let mut them_at: Option<u64> = None;
             let mut resamplers: HashMap<u32, StreamResampler> = HashMap::new();
             {
                 let mut rt = state.runtime.lock();
@@ -408,6 +462,61 @@ impl OutgoingSession {
                                 });
                                 mixer.push_translation(&rs.process(&i16_to_f32(&samples)));
                             }
+                            SpeechEvent::ThemPartial(text) => {
+                                let at = *them_at.get_or_insert_with(now_ms);
+                                let _ = app.emit("transcript", &TranscriptLine::new(them_id, Direction::Them, text, at));
+                            }
+                            SpeechEvent::ThemFinal(text) => {
+                                let at = them_at.take().unwrap_or_else(now_ms);
+                                let line = TranscriptLine::new(them_id, Direction::Them, text.clone(), at).with(LineStatus::Translating, "");
+                                let _ = app.emit("transcript", &line);
+                                let _ = them_tx.send(ThemUtterance { id: them_id, at, text });
+                                them_id = next_line_id();
+                            }
+                            SpeechEvent::SpeechDownload { stream, percent } => {
+                                let mut rt = state.runtime.lock();
+                                match stream {
+                                    em_core::apple::protocol::Stream::Me => rt.dictation_download = Some(percent),
+                                    em_core::apple::protocol::Stream::Them => {
+                                        rt.subtitles = em_core::incoming::SubtitleState::Downloading { percent }
+                                    }
+                                }
+                                drop(rt);
+                                publish(&app, &state);
+                            }
+                            SpeechEvent::SpeechReady { stream: em_core::apple::protocol::Stream::Me } => {
+                                if state.runtime.lock().dictation_download.take().is_some() {
+                                    publish(&app, &state);
+                                }
+                            }
+                            SpeechEvent::SpeechReady { stream: em_core::apple::protocol::Stream::Them } => {
+                                let subs = state.settings.lock().subtitles.clone();
+                                if subs.enabled {
+                                    helper.start_tap(&em_core::incoming::tap_targets(&subs.source), &[]);
+                                }
+                            }
+                            SpeechEvent::AudioApps(_) | SpeechEvent::TapStopped => {}
+                            SpeechEvent::TapStarted(apps) => {
+                                let mut names: Vec<String> = apps.iter().map(|a| em_core::incoming::app_name(a)).collect();
+                                names.dedup();
+                                state.runtime.lock().subtitles = em_core::incoming::SubtitleState::Listening { apps: names };
+                                publish(&app, &state);
+                            }
+                            SpeechEvent::TapFailed(msg) => {
+                                tracing::info!("tap: {msg}; retrying");
+                                state.runtime.lock().subtitles = em_core::incoming::SubtitleState::Waiting;
+                                publish(&app, &state);
+                                let (app_r, helper_r) = (app.clone(), helper.clone());
+                                tauri::async_runtime::spawn(async move {
+                                    tokio::time::sleep(TAP_RETRY).await;
+                                    let state = app_r.state::<AppState>();
+                                    let subs = state.settings.lock().subtitles.clone();
+                                    let still = matches!(state.runtime.lock().subtitles, em_core::incoming::SubtitleState::Waiting);
+                                    if subs.enabled && still && state.helper.lock().is_some() {
+                                        helper_r.start_tap(&em_core::incoming::tap_targets(&subs.source), &[]);
+                                    }
+                                });
+                            }
                             SpeechEvent::SpeechDone { id } => {
                                 state.system_speech.lock().remove(&id);
                             }
@@ -427,7 +536,7 @@ impl OutgoingSession {
             }
         });
 
-        let mut aux_tasks = vec![fallback_task, worker_task];
+        let mut aux_tasks = vec![fallback_task, worker_task, subtitle_task];
         aux_tasks.extend(live_task);
         Ok(Self { sink: engine.sink.clone(), stop_tx, events_task, clone_audio_task, aux_tasks, app: session_app })
     }
@@ -446,7 +555,11 @@ impl OutgoingSession {
         for t in self.aux_tasks {
             t.abort();
         }
-        state.runtime.lock().live_provider = None;
+        {
+            let mut rt = state.runtime.lock();
+            rt.live_provider = None;
+            rt.subtitles = em_core::incoming::SubtitleState::Off;
+        }
         // Dropping the last Arc closes the helper's stdin; it exits on its own.
         state.helper.lock().take();
         state.system_speech.lock().clear();

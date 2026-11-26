@@ -37,6 +37,10 @@ pub struct RuntimeStatus {
     pub provider_notice: Option<AppError>,
     /// Name of the speech-to-speech provider driving the running session, if any.
     pub live_provider: Option<String>,
+    /// Participants' subtitles (FR-IN).
+    pub subtitles: em_core::incoming::SubtitleState,
+    /// Download progress of the user's dictation model, while it downloads.
+    pub dictation_download: Option<u8>,
 }
 
 pub struct AppState {
