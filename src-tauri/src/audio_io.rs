@@ -50,6 +50,16 @@ pub fn probe() -> DeviceProbe {
     }
 }
 
+/// Is this stream error fatal for the device, or a momentary glitch to ignore?
+/// Underruns/overruns (Xrun) happen when the system is briefly busy; the stream keeps
+/// running, so treating them as a lost device would wrongly drop the user to Text mode.
+pub fn is_device_lost(kind: cpal::ErrorKind) -> bool {
+    matches!(
+        kind,
+        cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated | cpal::ErrorKind::DeviceChanged
+    )
+}
+
 #[derive(Debug, Clone)]
 pub enum AudioError {
     Input(String),
@@ -108,7 +118,11 @@ pub fn start_audio(
                     let _ = mic_tx.try_send(downmix_to_mono(data, in_ch));
                 },
                 move |e| {
-                    let _ = in_err.send(AudioError::Input(e.to_string()));
+                    if is_device_lost(e.kind()) {
+                        let _ = in_err.send(AudioError::Input(e.to_string()));
+                    } else {
+                        tracing::debug!("mic stream glitch: {e}");
+                    }
                 },
                 None,
             )?;
@@ -129,7 +143,11 @@ pub fn start_audio(
                         cfg.config(),
                         move |data, _| m.fill(data, ch),
                         move |e| {
-                            let _ = out_err.send(AudioError::Output(e.to_string()));
+                            if is_device_lost(e.kind()) {
+                                let _ = out_err.send(AudioError::Output(e.to_string()));
+                            } else {
+                                tracing::debug!("virtual mic stream glitch: {e}");
+                            }
                         },
                         None,
                     )?;
@@ -184,6 +202,14 @@ pub fn start_audio(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glitches_are_not_a_lost_device() {
+        assert!(!is_device_lost(cpal::ErrorKind::Xrun));
+        assert!(!is_device_lost(cpal::ErrorKind::BackendError));
+        assert!(is_device_lost(cpal::ErrorKind::DeviceNotAvailable));
+        assert!(is_device_lost(cpal::ErrorKind::StreamInvalidated));
+    }
 
     #[test]
     fn detects_virtual_mic_names() {

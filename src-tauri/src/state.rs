@@ -165,10 +165,13 @@ impl AppState {
 
     /// Start the audio engine if needed, or restart it when BlackHole appeared since.
     pub fn ensure_engine(&self, app: &tauri::AppHandle) -> anyhow::Result<()> {
+        // An engine whose virtual-mic stream was lost (or that started before BlackHole was
+        // installed) is reopened when BlackHole is present again.
+        let lost = !self.router.lock().blackhole_available;
         let probe = crate::audio_io::probe();
         self.apply_probe(&probe);
         let mut slot = self.engine.lock();
-        let stale = slot.as_ref().is_some_and(|e| !e.blackhole && probe.blackhole_found);
+        let stale = slot.as_ref().is_some_and(|e| (!e.blackhole || lost) && probe.blackhole_found);
         if stale {
             if let Some(old) = slot.take() {
                 old.stop();
