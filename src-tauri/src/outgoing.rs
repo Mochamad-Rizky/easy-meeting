@@ -293,6 +293,22 @@ fn start_live(
     }))
 }
 
+/// Apple Translate loads its model on the first request per language pair (~0.8 s, then
+/// ~0.2 s). Do that while the user is still getting ready, not on their first sentence.
+pub fn prewarm_translation(helper: &Arc<AppleHelper>, source: &str, target: &str) {
+    if source == target {
+        return;
+    }
+    let (h, s, t) = (helper.clone(), source.to_string(), target.to_string());
+    tauri::async_runtime::spawn(async move {
+        let started = std::time::Instant::now();
+        match h.translate("Halo.", &s, &t).await {
+            Ok(_) => tracing::info!("translation {s}->{t} warmed up in {:?}", started.elapsed()),
+            Err(e) => tracing::info!("translation warm-up {s}->{t} failed: {e}"),
+        }
+    });
+}
+
 /// Start dictation of participants' speech; the tap starts once it is ready.
 pub fn start_subtitles(helper: &AppleHelper, their_lang: &str, pace: em_core::apple::protocol::Pace) {
     helper.start_them_speech(speech_locale(their_lang), pace);
@@ -364,6 +380,7 @@ impl OutgoingSession {
         }
         let (helper, mut events) = AppleHelper::spawn(&exe, &[])?;
         let helper = Arc::new(helper);
+        prewarm_translation(&helper, &cfg.my_lang, &cfg.their_lang);
         let pace = *app.state::<AppState>().pace.lock();
         helper.start_speech(speech_locale(&cfg.my_lang), pace);
         *engine.sink.lock() = Some(crate::engine::Sink::Helper(helper.clone()));
@@ -413,6 +430,7 @@ impl OutgoingSession {
         let (them_tx, them_rx) = mpsc::unbounded_channel::<ThemUtterance>();
         let subtitle_task = tauri::async_runtime::spawn(subtitle_worker(app.clone(), helper.clone(), them_rx));
         if state.settings.lock().subtitles.enabled {
+            prewarm_translation(&helper, &cfg.their_lang, &cfg.my_lang);
             start_subtitles(&helper, &cfg.their_lang, pace);
             state.runtime.lock().subtitles = em_core::incoming::SubtitleState::Starting;
         }

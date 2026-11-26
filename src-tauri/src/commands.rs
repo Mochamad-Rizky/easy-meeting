@@ -224,9 +224,13 @@ pub fn toggle_my_lang(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
         state.cancel_translation();
     }
     // Dictation is per language: restart it with the new locale.
-    let lang = state.router.lock().my_lang.clone();
+    let (lang, their) = {
+        let r = state.router.lock();
+        (r.my_lang.clone(), r.their_lang.clone())
+    };
     if let Some(h) = state.helper.lock().as_ref() {
         h.start_speech(speech_locale(&lang), *state.pace.lock());
+        crate::outgoing::prewarm_translation(h, &lang, &their);
     }
     publish(&app, &state)
 }
@@ -452,7 +456,11 @@ pub fn set_subtitles(app: AppHandle, state: State<'_, AppState>, enabled: bool, 
     if let Some(h) = helper {
         h.stop_tap();
         if enabled {
-            let lang = state.router.lock().their_lang.clone();
+            let (lang, mine) = {
+                let r = state.router.lock();
+                (r.their_lang.clone(), r.my_lang.clone())
+            };
+            crate::outgoing::prewarm_translation(&h, &lang, &mine);
             crate::outgoing::start_subtitles(&h, &lang, *state.pace.lock());
             state.runtime.lock().subtitles = em_core::incoming::SubtitleState::Starting;
         } else {
