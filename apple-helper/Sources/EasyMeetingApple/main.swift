@@ -27,11 +27,10 @@ actor Dictation {
     private var converter: AVAudioConverter?
     private var analyzerFormat: AVAudioFormat?
     private let sourceFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
-    private var detector = SilenceDetector(sampleRate: 16000, silenceMs: 600, maxSegmentMs: 12000)
+    private var detector = SilenceDetector(sampleRate: 16000, config: .sentence)
     private var fed: Int64 = 0
-    private var lastVoiceEnd: Int64 = 0
 
-    func start(locale: String) async throws {
+    func start(locale: String, config: SegmentConfig) async throws {
         await stop()
         let t = DictationTranscriber(locale: Locale(identifier: locale), contentHints: [],
                                      transcriptionOptions: [.punctuation], reportingOptions: [.volatileResults],
@@ -48,8 +47,8 @@ actor Dictation {
         let (stream, cont) = AsyncStream<AnalyzerInput>.makeStream()
         try await a.start(inputSequence: stream)
         transcriber = t; analyzer = a; input = cont
-        fed = 0; lastVoiceEnd = 0
-        detector = SilenceDetector(sampleRate: 16000, silenceMs: 600, maxSegmentMs: 12000)
+        fed = 0
+        detector = SilenceDetector(sampleRate: 16000, config: config)
         results = Task {
             do {
                 for try await r in t.results {
@@ -84,12 +83,12 @@ actor Dictation {
         }
         input.yield(AnalyzerInput(buffer: toSend, bufferStartTime: CMTime(value: fed, timescale: 16000)))
         fed += Int64(samples.count)
-        let sumSq = samples.reduce(0.0) { $0 + Double($1) * Double($1) }
-        if (sumSq / Double(samples.count)).squareRoot() > SilenceDetector.voiceRMS { lastVoiceEnd = fed }
-        if detector.feed(samples) {
-            // Apple dictation does not finalize on pauses; force it through the end of speech.
-            let through = max(lastVoiceEnd, 1)
-            try? await analyzer.finalize(through: CMTime(value: through, timescale: 16000))
+        if let cutAt = detector.feed(samples) {
+            // Apple dictation does not finalize on pauses; force it at the word boundary.
+            // Never await it here: finalizing mid-speech needs audio *after* the cut point,
+            // and awaiting would stop us feeding that audio (deadlock).
+            let through = CMTime(value: max(cutAt, 1), timescale: 16000)
+            Task { try? await analyzer.finalize(through: through) }
         }
     }
 
@@ -174,8 +173,8 @@ struct Main {
                     continue
                 }
                 switch cmd {
-                case .startSpeech(let locale):
-                    do { try await dictation.start(locale: locale) } catch {
+                case .startSpeech(let locale, let config):
+                    do { try await dictation.start(locale: locale, config: config) } catch {
                         await out.send(.error(id: nil, message: "dictation \(locale): \(error.localizedDescription)"))
                     }
                 case .audio(let samples):

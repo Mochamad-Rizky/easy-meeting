@@ -2,7 +2,7 @@ import Foundation
 
 /// One JSON line from the app (stdin).
 public enum Command: Equatable, Sendable {
-    case startSpeech(locale: String)
+    case startSpeech(locale: String, config: SegmentConfig)
     case audio(samples: [Int16])
     case stopSpeech
     case translate(id: Int, text: String, source: String, target: String)
@@ -11,12 +11,24 @@ public enum Command: Equatable, Sendable {
 }
 
 extension Command: Decodable {
-    private enum Keys: String, CodingKey { case cmd, locale, pcm, id, text, source, target, lang }
+    private enum Keys: String, CodingKey {
+        case cmd, locale, pcm, id, text, source, target, lang
+        case silenceMs = "silence_ms", softAfterMs = "soft_after_ms", softSilenceMs = "soft_silence_ms"
+        case maxSegmentMs = "max_segment_ms"
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .cmd) {
-        case "start_speech": self = .startSpeech(locale: try c.decode(String.self, forKey: .locale))
+        case "start_speech":
+            let d = SegmentConfig.sentence
+            self = .startSpeech(
+                locale: try c.decode(String.self, forKey: .locale),
+                config: SegmentConfig(
+                    silenceMs: try c.decodeIfPresent(Int.self, forKey: .silenceMs) ?? d.silenceMs,
+                    softAfterMs: try c.decodeIfPresent(Int.self, forKey: .softAfterMs) ?? d.softAfterMs,
+                    softSilenceMs: try c.decodeIfPresent(Int.self, forKey: .softSilenceMs) ?? d.softSilenceMs,
+                    maxSegmentMs: try c.decodeIfPresent(Int.self, forKey: .maxSegmentMs) ?? d.maxSegmentMs))
         case "audio": self = .audio(samples: try decodePCM16(base64: c.decode(String.self, forKey: .pcm)))
         case "stop_speech": self = .stopSpeech
         case "translate":

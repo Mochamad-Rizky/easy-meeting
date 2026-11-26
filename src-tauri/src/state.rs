@@ -45,6 +45,8 @@ pub struct AppState {
     pub voice: Mutex<crate::voice::VoiceRuntime>,
     /// Clone speech queue of the running session.
     pub clone_queue: Mutex<Option<em_core::voice::queue::CloneQueue>>,
+    /// Phrase-by-phrase (live) or whole sentences.
+    pub pace: Mutex<em_core::apple::protocol::Pace>,
 }
 
 impl Default for AppState {
@@ -72,6 +74,7 @@ impl AppState {
             system_speech: Mutex::new(HashSet::new()),
             voice: Mutex::new(crate::voice::VoiceRuntime::default()),
             clone_queue: Mutex::new(None),
+            pace: Mutex::new(em_core::apple::protocol::Pace::default()),
         }
     }
 

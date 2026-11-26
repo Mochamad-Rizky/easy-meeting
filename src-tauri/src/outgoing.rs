@@ -132,7 +132,8 @@ impl OutgoingSession {
         }
         let (helper, mut events) = AppleHelper::spawn(&exe, &[])?;
         let helper = Arc::new(helper);
-        helper.start_speech(speech_locale(&cfg.my_lang));
+        let pace = *app.state::<AppState>().pace.lock();
+        helper.start_speech(speech_locale(&cfg.my_lang), pace);
         *engine.sink.lock() = Some(helper.clone());
         let state = app.state::<AppState>();
         *state.helper.lock() = Some(helper.clone());

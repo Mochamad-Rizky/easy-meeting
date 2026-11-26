@@ -7,7 +7,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum HelperCommand {
-    StartSpeech { locale: String },
+    StartSpeech {
+        locale: String,
+        silence_ms: u32,
+        soft_after_ms: u32,
+        soft_silence_ms: u32,
+        max_segment_ms: u32,
+    },
     /// Base64 PCM16 LE mono 16 kHz.
     Audio { pcm: String },
     StopSpeech,
@@ -27,6 +33,26 @@ pub enum HelperEvent {
     SpeechAudio { id: u64, pcm: String, rate: u32 },
     SpeechDone { id: u64 },
     Error { #[serde(default)] id: Option<u64>, message: String },
+}
+
+/// How eagerly speech is cut into pieces to translate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pace {
+    /// Translate phrase by phrase while the user keeps talking (cuts at commas).
+    #[default]
+    Live,
+    /// Wait for a clear pause; whole sentences translate more naturally.
+    Sentence,
+}
+
+/// Mirrors `SegmentConfig.phrase` / `.sentence` in the Swift helper.
+pub fn start_speech(locale: &str, pace: Pace) -> HelperCommand {
+    let (silence_ms, soft_after_ms, soft_silence_ms, max_segment_ms) = match pace {
+        Pace::Live => (180, 4_000, 120, 10_000),
+        Pace::Sentence => (600, 10_000, 180, 15_000),
+    };
+    HelperCommand::StartSpeech { locale: locale.into(), silence_ms, soft_after_ms, soft_silence_ms, max_segment_ms }
 }
 
 pub fn audio_command(samples: &[i16]) -> HelperCommand {
@@ -49,7 +75,14 @@ mod tests {
     #[test]
     fn commands_match_swift_names() {
         let j = |c: &HelperCommand| serde_json::to_string(c).unwrap();
-        assert_eq!(j(&HelperCommand::StartSpeech { locale: "id-ID".into() }), r#"{"cmd":"start_speech","locale":"id-ID"}"#);
+        assert_eq!(
+            j(&start_speech("id-ID", Pace::Live)),
+            r#"{"cmd":"start_speech","locale":"id-ID","silence_ms":180,"soft_after_ms":4000,"soft_silence_ms":120,"max_segment_ms":10000}"#
+        );
+        assert_eq!(
+            j(&start_speech("en-US", Pace::Sentence)),
+            r#"{"cmd":"start_speech","locale":"en-US","silence_ms":600,"soft_after_ms":10000,"soft_silence_ms":180,"max_segment_ms":15000}"#
+        );
         assert_eq!(j(&HelperCommand::StopSpeech), r#"{"cmd":"stop_speech"}"#);
         assert_eq!(
             j(&HelperCommand::Translate { id: 7, text: "halo".into(), source: "id".into(), target: "ja".into() }),
@@ -58,6 +91,12 @@ mod tests {
         assert_eq!(j(&HelperCommand::Speak { id: 3, text: "はい".into(), lang: "ja".into() }), r#"{"cmd":"speak","id":3,"text":"はい","lang":"ja"}"#);
         assert_eq!(j(&HelperCommand::CancelSpeak), r#"{"cmd":"cancel_speak"}"#);
         assert_eq!(j(&audio_command(&[1, -2])), r#"{"cmd":"audio","pcm":"AQD+/w=="}"#);
+    }
+
+    #[test]
+    fn pace_serializes_lowercase() {
+        assert_eq!(serde_json::to_string(&Pace::Live).unwrap(), "\"live\"");
+        assert_eq!(serde_json::from_str::<Pace>("\"sentence\"").unwrap(), Pace::Sentence);
     }
 
     #[test]

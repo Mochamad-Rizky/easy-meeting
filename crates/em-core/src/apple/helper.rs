@@ -12,7 +12,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 
-use super::protocol::{audio_command, decode_pcm, HelperCommand, HelperEvent};
+use super::protocol::{audio_command, decode_pcm, start_speech, HelperCommand, HelperEvent, Pace};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeechEvent {
@@ -114,8 +114,9 @@ impl AppleHelper {
         }
     }
 
-    pub fn start_speech(&self, locale: &str) {
-        self.send(&HelperCommand::StartSpeech { locale: locale.into() });
+    /// (Re)start dictation; also used to switch language or pace mid-session.
+    pub fn start_speech(&self, locale: &str, pace: Pace) {
+        self.send(&start_speech(locale, pace));
     }
 
     pub fn stop_speech(&self) {

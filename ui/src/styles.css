@@ -94,3 +94,5 @@ kbd { font-family: ui-monospace, Menlo, monospace; background: var(--bg); border
 .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); animation: blink 1s infinite; }
 @keyframes blink { 50% { opacity: 0.3; } }
 .ok-text { color: var(--ok); }
+
+.pace-row { margin-top: 10px; }

@@ -36,7 +36,10 @@ export interface AppStatus {
   theirLang: Lang;
   lastError: string | null;
   voice: VoiceSummary;
+  pace: Pace;
 }
+
+export type Pace = "live" | "sentence";
 
 export interface TranscriptLine {
   id: number;
@@ -72,3 +75,5 @@ export const startVoiceRecording = () => invoke<AppStatus>("start_voice_recordin
 export const cancelVoiceRecording = () => invoke<AppStatus>("cancel_voice_recording");
 export const stopVoiceRecording = (script: string) => invoke<number>("stop_voice_recording", { script });
 export const testVoice = (text: string, lang: Lang) => invoke<void>("test_voice", { text, lang });
+export const setPace = (pace: Pace) => invoke<AppStatus>("set_pace", { pace });
+export const PACE_LABEL: Record<Pace, string> = { live: "Langsung", sentence: "Per kalimat" };

@@ -67,6 +67,7 @@ pub fn run() {
             commands::set_muted,
             commands::cancel_playback,
             commands::toggle_my_lang,
+            commands::set_pace,
             commands::export_transcript,
             commands::start_voice_engine,
             commands::set_voice_source,

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use em_core::apple::helper::{AppleHelper, SpeechEvent};
+use em_core::apple::protocol::Pace;
 
 const FAKE: &str = r#"
 import json, sys
@@ -51,7 +52,7 @@ async fn translate_matches_replies_by_id() {
 async fn speech_events_flow_from_audio() {
     let (py, script) = fake();
     let (h, mut rx) = AppleHelper::spawn(&py, &[script.to_str().unwrap()]).unwrap();
-    h.start_speech("id-ID");
+    h.start_speech("id-ID", Pace::Live);
     assert_eq!(next(&mut rx).await, SpeechEvent::Partial("locale=id-ID".into()));
     for _ in 0..3 {
         h.send_audio(&[0i16; 1600]);
@@ -110,7 +111,7 @@ async fn real_helper_dictation_translation_and_voice() {
     let samples: Vec<i16> = bytes[data_at..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
 
     let (h, mut rx) = AppleHelper::spawn(&exe, &[]).unwrap();
-    h.start_speech("id-ID");
+    h.start_speech("id-ID", Pace::Live);
     tokio::time::sleep(Duration::from_millis(800)).await;
     let t0 = std::time::Instant::now();
     for c in samples.chunks(1600).chain(std::iter::repeat_n(&[0i16; 1600][..], 15)) {

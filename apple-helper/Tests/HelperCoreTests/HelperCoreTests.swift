@@ -4,7 +4,9 @@ import Testing
 
 @Test func decodesCommands() throws {
     let d = { (s: String) in try JSONDecoder().decode(Command.self, from: Data(s.utf8)) }
-    #expect(try d(#"{"cmd":"start_speech","locale":"id-ID"}"#) == .startSpeech(locale: "id-ID"))
+    #expect(try d(#"{"cmd":"start_speech","locale":"id-ID"}"#) == .startSpeech(locale: "id-ID", config: .sentence))
+    #expect(try d(#"{"cmd":"start_speech","locale":"id-ID","silence_ms":180,"soft_after_ms":4000,"soft_silence_ms":120,"max_segment_ms":10000}"#)
+        == .startSpeech(locale: "id-ID", config: .phrase))
     #expect(try d(#"{"cmd":"stop_speech"}"#) == .stopSpeech)
     #expect(try d(#"{"cmd":"translate","id":7,"text":"halo","source":"id","target":"ja"}"#)
         == .translate(id: 7, text: "halo", source: "id", target: "ja"))
@@ -27,21 +29,60 @@ import Testing
     #expect(pcm16(fromFloat: [0, 2, -2, 0.5]) == [0, 32767, -32767, 16384])
 }
 
-@Test func silenceDetectorFiresOnceAfterSpeechThenSilence() {
-    var d = SilenceDetector(sampleRate: 16000, silenceMs: 600, maxSegmentMs: 12000)
-    let voice = [Int16](repeating: 3000, count: 1600)   // 100 ms loud
-    let quiet = [Int16](repeating: 10, count: 1600)     // 100 ms silence
-    #expect(d.feed(quiet) == false, "silence before any speech never fires")
-    #expect(d.feed(voice) == false)
-    for _ in 0..<5 { #expect(d.feed(quiet) == false) } // 500 ms
-    #expect(d.feed(quiet) == true)                      // 600 ms → finalize
-    #expect(d.feed(quiet) == false, "fires once per utterance")
+// 10 ms building blocks at 16 kHz
+let loud10 = [Int16](repeating: 3000, count: 160)
+let quiet10 = [Int16](repeating: 10, count: 160)
+func ms(_ block: [Int16], _ n: Int) -> [Int16] { Array([[Int16]](repeating: block, count: n / 10).joined()) }
+
+let phrase = SegmentConfig.phrase
+
+@Test func cutsAtPhrasePauseThroughEndOfVoice() {
+    var d = SilenceDetector(sampleRate: 16000, config: phrase)
+    #expect(d.feed(ms(quiet10, 500)) == nil, "silence before speech never cuts")
+    #expect(d.feed(ms(loud10, 1000)) == nil)                 // voice ends at 1.5 s
+    #expect(d.feed(ms(quiet10, 170)) == nil)
+    #expect(d.feed(ms(quiet10, 10)) == 24000, "cut through end of voice (1.5 s)")
+    #expect(d.feed(ms(quiet10, 300)) == nil, "fires once per pause")
 }
 
-@Test func silenceDetectorCapsLongSegments() {
-    var d = SilenceDetector(sampleRate: 16000, silenceMs: 600, maxSegmentMs: 1000)
-    let voice = [Int16](repeating: 3000, count: 1600)
-    var fired = 0
-    for _ in 0..<25 { if d.feed(voice) { fired += 1 } }   // 2.5 s non-stop speech
-    #expect(fired == 2)
+@Test func briefWordGapDoesNotCutEarly() {
+    var d = SilenceDetector(sampleRate: 16000, config: phrase)
+    #expect(d.feed(ms(loud10, 1000)) == nil)
+    #expect(d.feed(ms(quiet10, 60)) == nil, "60 ms word gap before 3 s is not a cut")
+    #expect(d.feed(ms(loud10, 500)) == nil)
+}
+
+@Test func phraseConfigMatchesMeasuredSpeech() {
+    // Measured on fluent Indonesian: commas ≈ 200–230 ms; gaps inside words
+    // (quiet fricatives like "s") reach 50–70 ms, so short cuts need ≥ 120 ms.
+    #expect(SegmentConfig.phrase == SegmentConfig(silenceMs: 180, softAfterMs: 4000, softSilenceMs: 120, maxSegmentMs: 10000))
+}
+
+@Test func fricativeLengthGapNeverCuts() {
+    var d = SilenceDetector(sampleRate: 16000, config: phrase)
+    #expect(d.feed(ms(loud10, 5000)) == nil)
+    #expect(d.feed(ms(quiet10, 70)) == nil, "70 ms (like an 's') must not split a word")
+    #expect(d.feed(ms(loud10, 100)) == nil)
+}
+
+@Test func afterSoftLimitAShortPauseCuts() {
+    var d = SilenceDetector(sampleRate: 16000, config: phrase)
+    #expect(d.feed(ms(loud10, 4000)) == nil)                 // voice ends at 4.0 s
+    #expect(d.feed(ms(quiet10, 110)) == nil)
+    #expect(d.feed(ms(quiet10, 10)) == 64000, "120 ms pause after 4 s of speech cuts at the end of voice")
+}
+
+@Test func hardCutOnlyAsLastResort() {
+    var d = SilenceDetector(sampleRate: 16000, config: phrase)
+    var cut: Int64? = nil
+    for _ in 0..<99 { if let c = d.feed(ms(loud10, 100)) { cut = c } }
+    #expect(cut == nil)
+    cut = d.feed(ms(loud10, 100))                             // 10.0 s non-stop
+    #expect(cut == 160000)
+}
+
+@Test func cutPositionsAreAbsoluteAcrossSegments() {
+    var d = SilenceDetector(sampleRate: 16000, config: phrase)
+    _ = d.feed(ms(loud10, 1000)); #expect(d.feed(ms(quiet10, 200)) == 16000)
+    _ = d.feed(ms(loud10, 1000)); #expect(d.feed(ms(quiet10, 200)) == 35200)
 }

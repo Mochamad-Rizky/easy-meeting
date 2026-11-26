@@ -1,5 +1,6 @@
 //! Tauri commands and the status snapshot sent to the UI.
 
+use em_core::apple::protocol::Pace;
 use em_core::router::{OutgoingMode, OutgoingRouter};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -21,9 +22,10 @@ pub struct AppStatus {
     pub their_lang: String,
     pub last_error: Option<String>,
     pub voice: VoiceSummary,
+    pub pace: Pace,
 }
 
-pub fn build_status(rt: &RuntimeStatus, router: &OutgoingRouter, voice: &VoiceSummary) -> AppStatus {
+pub fn build_status(rt: &RuntimeStatus, router: &OutgoingRouter, voice: &VoiceSummary, pace: Pace) -> AppStatus {
     AppStatus {
         blackhole_found: rt.blackhole_found,
         input_device: rt.input_device.clone(),
@@ -35,6 +37,7 @@ pub fn build_status(rt: &RuntimeStatus, router: &OutgoingRouter, voice: &VoiceSu
         their_lang: router.their_lang.clone(),
         last_error: rt.last_error.clone(),
         voice: voice.clone(),
+        pace,
     }
 }
 
@@ -42,7 +45,7 @@ pub fn current_status(state: &AppState) -> AppStatus {
     let rt = state.runtime.lock().clone();
     let router = state.router.lock().clone();
     let voice = state.voice.lock().summary();
-    build_status(&rt, &router, &voice)
+    build_status(&rt, &router, &voice, *state.pace.lock())
 }
 
 /// Snapshot the status and broadcast it to every window.
@@ -160,7 +163,18 @@ pub fn toggle_my_lang(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
     // Dictation is per language: restart it with the new locale.
     let lang = state.router.lock().my_lang.clone();
     if let Some(h) = state.helper.lock().as_ref() {
-        h.start_speech(speech_locale(&lang));
+        h.start_speech(speech_locale(&lang), *state.pace.lock());
+    }
+    publish(&app, &state)
+}
+
+/// Live (phrase by phrase) or whole sentences; applies immediately to a running session.
+#[tauri::command]
+pub fn set_pace(app: AppHandle, state: State<'_, AppState>, pace: Pace) -> AppStatus {
+    *state.pace.lock() = pace;
+    let lang = state.router.lock().my_lang.clone();
+    if let Some(h) = state.helper.lock().as_ref() {
+        h.start_speech(speech_locale(&lang), pace);
     }
     publish(&app, &state)
 }
@@ -292,12 +306,13 @@ mod tests {
 
     #[test]
     fn status_serializes_for_ui() {
-        let st = build_status(&RuntimeStatus::default(), &router(), &VoiceSummary::default());
+        let st = build_status(&RuntimeStatus::default(), &router(), &VoiceSummary::default(), Pace::Live);
         let json = serde_json::to_string(&st).unwrap();
         assert!(json.contains("\"session\":{\"state\":\"idle\"}"));
         assert!(json.contains("\"mode\":\"voice\""));
         assert!(json.contains("\"source\":\"system\""));
         assert!(!json.contains("apiKey"));
+        assert!(json.contains("\"pace\":\"live\""));
     }
 
     #[test]

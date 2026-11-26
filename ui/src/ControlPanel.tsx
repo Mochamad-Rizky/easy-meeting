@@ -6,6 +6,9 @@ import {
   LANG_LABEL,
   MODE_LABEL,
   setMode,
+  setPace,
+  PACE_LABEL,
+  type Pace,
   setMuted,
   startSession,
   stopSession,
@@ -112,6 +115,27 @@ export default function ControlPanel() {
               Mulai
             </button>
           )}
+        </div>
+        <div className="row pace-row">
+          <span className="hint">Terjemahan:</span>
+          <div className="segmented" role="radiogroup" aria-label="Kecepatan terjemahan">
+            {(["live", "sentence"] as Pace[]).map((p) => (
+              <button
+                key={p}
+                role="radio"
+                aria-checked={status.pace === p}
+                className={status.pace === p ? "on" : ""}
+                onClick={() => run(() => setPace(p)).then((s) => s && setStatus(s))}
+              >
+                {PACE_LABEL[p]}
+              </button>
+            ))}
+          </div>
+          <span className="hint">
+            {status.pace === "live"
+              ? "Diterjemahkan per frasa sambil Anda bicara (berhenti sejenak di koma)."
+              : "Menunggu Anda jeda; kalimat utuh, terjemahan lebih alami."}
+          </span>
         </div>
         {running && status.myLang !== myLang && (
           <p className="hint">Bahasa saya sekarang: {LANG_LABEL[status.myLang]} (diganti lewat hotkey)</p>

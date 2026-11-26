@@ -14,6 +14,7 @@ const status: AppStatus = {
   theirLang: "ja",
   lastError: null,
   voice: { source: "clone", engine: { state: "ready" }, enrolled: true, recording: false },
+  pace: "live",
 };
 const line: TranscriptLine = { id: 1, direction: "me", original: "halo", translated: "こんにちは", isFinal: true };
 

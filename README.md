@@ -54,7 +54,15 @@ Pilih **BlackHole 2ch** sebagai **mikrofon**:
 | **Teks** | Suara aslimu. Terjemahan hanya tampil di layar, bisa kamu bacakan atau copy ke chat. |
 | **Mati** | Suara aslimu tanpa terjemahan. |
 
-Cara kerjanya: bicara satu kalimat, lalu jeda sebentar (±0,6 detik). Aplikasi menganggap kalimat selesai, menerjemahkannya, lalu mengucapkannya. Terjemahan mulai terdengar sekitar **0,7–1 detik setelah kamu berhenti bicara**. Kalau kamu bicara terus tanpa jeda, aplikasi memotong otomatis setiap 12 detik.
+Ada dua kecepatan terjemahan (di kartu **Sesi**):
+
+| | **Langsung** (default) | **Per kalimat** |
+|---|---|---|
+| Kapan diterjemahkan | Per frasa, **sambil kamu terus bicara**. Dipotong di jeda kecil seperti koma (≥0,18 dtk). | Setelah kamu jeda jelas (≥0,6 dtk). |
+| Suara terjemahan mulai | ±0,6–0,8 dtk setelah tiap frasa | ±0,7–1 dtk setelah kalimat selesai |
+| Kualitas | Bagus untuk frasa yang utuh | Paling alami (konteks satu kalimat penuh) |
+
+Di mode **Langsung**, bicaralah biasa dengan jeda kecil di antara frasa, seperti saat mengucapkan koma. Kalau kamu bicara lebih dari 4 detik tanpa jeda frasa, aplikasi memotong di jeda pendek berikutnya (≥0,12 dtk). Pemotongan paksa terjadi hanya setelah 10 detik nonstop. Pemotongan tidak dilakukan di jeda yang lebih pendek, karena itu bisa jatuh di tengah kata (misalnya bunyi "s") dan membuat kata itu hilang.
 
 Tanpa BlackHole, hanya mode **Teks** yang tersedia, dan Zoom tetap memakai mic fisikmu.
 
@@ -116,7 +124,7 @@ Catatan build: paket Swift menargetkan macOS 27. Kalau di-build dengan SDK 26, A
 
 ## Batasan yang diketahui
 
-- **Tidak simultan.** Terjemahan dimulai setelah kamu jeda, bukan saat kamu masih bicara.
+- **Per frasa, bukan per kata.** Mode Langsung menerjemahkan setiap frasa yang selesai, jadi suara terjemahan tertinggal satu frasa di belakangmu.
 - **Tanpa tanda baca.** Dikte Apple belum memberi tanda baca untuk bahasa Indonesia, jadi aplikasi menambahkan titik di akhir kalimat sebelum menerjemahkan supaya bahasa Jepangnya tetap sopan.
 - **Pengukuran lewat Zoom** belum dilakukan. Angka jeda di atas berasal dari uji dengan audio rekaman.
 - **Subtitle hanya untuk ucapanmu.** Subtitle untuk suara lawan bicara belum dibuat.
