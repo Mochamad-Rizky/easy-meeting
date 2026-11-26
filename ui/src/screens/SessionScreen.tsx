@@ -17,6 +17,7 @@ import {
 } from "../lib/api";
 import { formatClock } from "../lib/format";
 import { whatTheyHear } from "../lib/hear";
+import { PROVIDER_NAMES } from "../lib/providerNames";
 import { useNow } from "../lib/useNow";
 import { LANGS, type ScreenProps } from "./types";
 
@@ -57,7 +58,14 @@ export default function SessionScreen({ status, setStatus, settings, lines, navi
   };
   const apply = (f: () => Promise<ScreenProps["status"]>) => run(f).then((s) => s && setStatus(s));
 
-  const hear = whatTheyHear(status, settings.passthroughWhenIdle);
+  const hear = whatTheyHear(status, settings.passthroughWhenIdle, settings.providers);
+  const ps = settings.providers;
+  const providerName = (id: string) => (id === "local" ? t("models.local") : id === "custom" ? ps.custom.name || "Custom" : PROVIDER_NAMES[id] ?? id);
+  const modelSummary = ps.privateMode
+    ? t("models.privateOn")
+    : ps.outS2s
+      ? t("models.summaryLive", { s2s: providerName(ps.outS2s) })
+      : t("models.summary", { mt: providerName(ps.outMt), tts: providerName(ps.outTts) });
   const langOption = (l: Lang) => (
     <option key={l} value={l}>
       {t(`langs.${l}`)}
@@ -173,6 +181,13 @@ export default function SessionScreen({ status, setStatus, settings, lines, navi
             onChange={(p) => apply(() => setPace(p))}
             options={paces.map((p) => ({ value: p, label: t(`pace.${p}`) }))}
           />
+        </SRow>
+      </Group>
+
+      <Group>
+        <SRow label={t("nav.models")} hint={modelSummary}>
+          {status.cloudActive && !status.privateMode && <Badge tone="warn">{t("overlay.chip.cloud")}</Badge>}
+          <Button variant="plain" onClick={() => navigate("models")}>{t("models.open")}</Button>
         </SRow>
       </Group>
 

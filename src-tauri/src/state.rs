@@ -33,6 +33,10 @@ pub struct RuntimeStatus {
     pub last_error: Option<AppError>,
     /// Unix ms when the running session went live (for the session timer).
     pub session_started_ms: Option<u64>,
+    /// A cloud provider failed and a local one took over (FR-PRV-8); cleared on recovery.
+    pub provider_notice: Option<AppError>,
+    /// Name of the speech-to-speech provider driving the running session, if any.
+    pub live_provider: Option<String>,
 }
 
 pub struct AppState {
@@ -56,10 +60,18 @@ pub struct AppState {
     /// Persisted user settings and where they live (None in tests: never written).
     pub settings: Mutex<Settings>,
     settings_path: Option<std::path::PathBuf>,
+    /// API keys, provider health and usage.
+    pub providers: crate::providers::ProviderRuntime,
+    /// Cloud TTS queue of the running session.
+    pub tts_queue: Mutex<Option<em_core::provider::tts::TtsQueue>>,
 }
 
 impl AppState {
-    pub fn new(settings: Settings, settings_path: Option<std::path::PathBuf>) -> Self {
+    pub fn new(
+        settings: Settings,
+        settings_path: Option<std::path::PathBuf>,
+        secrets: Box<dyn em_core::secrets::SecretStore>,
+    ) -> Self {
         Self {
             runtime: Mutex::new(RuntimeStatus::default()),
             router: Arc::new(Mutex::new(OutgoingRouter {
@@ -81,6 +93,8 @@ impl AppState {
             pace: Mutex::new(settings.pace),
             settings: Mutex::new(settings),
             settings_path,
+            providers: crate::providers::ProviderRuntime::new(secrets),
+            tts_queue: Mutex::new(None),
         }
     }
 
@@ -118,6 +132,9 @@ impl AppState {
         if let Some(q) = self.clone_queue.lock().as_ref() {
             q.cancel();
         }
+        if let Some(q) = self.tts_queue.lock().as_ref() {
+            q.cancel();
+        }
         self.system_speech.lock().clear();
         if let Some(h) = self.helper.lock().as_ref() {
             h.cancel_speak();
@@ -149,9 +166,15 @@ impl AppState {
 mod tests {
     use super::*;
 
+    fn test_store() -> Box<dyn em_core::secrets::SecretStore> {
+        Box::new(em_core::secrets::FileStore::new(
+            std::env::temp_dir().join(format!("em-state-{}", std::process::id())),
+        ))
+    }
+
     #[test]
     fn cancel_bumps_epoch_and_clears_system_speech() {
-        let s = AppState::new(Settings::default(), None);
+        let s = AppState::new(Settings::default(), None, test_store());
         s.system_speech.lock().insert(5);
         let before = s.cancel_epoch.load(Ordering::SeqCst);
         s.cancel_translation();
@@ -169,7 +192,7 @@ mod tests {
             passthrough_when_idle: false,
             ..Default::default()
         };
-        let s = AppState::new(saved, None);
+        let s = AppState::new(saved, None, test_store());
         let r = s.router.lock();
         assert_eq!(r.their_lang, "en");
         assert_eq!(r.mode, em_core::router::OutgoingMode::Text);
@@ -180,7 +203,7 @@ mod tests {
 
     #[test]
     fn update_settings_normalizes() {
-        let s = AppState::new(Settings::default(), None);
+        let s = AppState::new(Settings::default(), None, test_store());
         let out = s.update_settings(|x| x.overlay.lines = 9);
         assert_eq!(out.overlay.lines, 5);
         assert_eq!(s.settings.lock().overlay.lines, 5);

@@ -2,6 +2,7 @@ mod audio_io;
 mod commands;
 mod engine;
 mod outgoing;
+mod providers;
 mod shortcuts;
 mod state;
 mod voice;
@@ -49,7 +50,7 @@ pub fn run() {
             };
             tracing::info!("settings: {outcome:?}");
             commands::apply_overlay_settings(app.handle(), &settings);
-            app.manage(AppState::new(settings, settings_path));
+            app.manage(AppState::new(settings, settings_path, providers::secret_store(app.handle())));
             position_overlay(app);
             let state = app.state::<AppState>();
             state.apply_probe(&audio_io::probe());
@@ -103,6 +104,12 @@ pub fn run() {
             commands::delete_voice,
             commands::stop_voice_engine,
             commands::play_reference,
+            commands::list_providers,
+            commands::set_provider_key,
+            commands::delete_provider_key,
+            commands::test_provider,
+            commands::set_private_mode,
+            commands::open_provider_link,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Easy Meeting")

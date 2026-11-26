@@ -42,7 +42,7 @@ export function OverlayView({ status, settings, lines, notice }: { status: AppSt
   const { t } = useI18n();
   const o = settings.overlay;
   const live = status.session.state === "live" || status.session.state === "connecting";
-  const hear = whatTheyHear(status, settings.passthroughWhenIdle);
+  const hear = whatTheyHear(status, settings.passthroughWhenIdle, settings.providers);
   const noticeText = notice && noticeLabel(notice, t);
 
   return (
@@ -75,6 +75,11 @@ export function OverlayView({ status, settings, lines, notice }: { status: AppSt
           {status.myLang.toUpperCase()}→{status.theirLang.toUpperCase()}
         </span>
         <span className={`ov-chip ${hear.tone}`}>{t(`overlay.chip.${hear.chip}`)}</span>
+        {status.privateMode ? (
+          <span className="ov-chip">{t("overlay.chip.private")}</span>
+        ) : (
+          status.cloudActive && <span className="ov-chip cloud">{t("overlay.chip.cloud")}</span>
+        )}
         {live && <span>{t(`pace.${status.pace}`)}</span>}
         {status.session.state === "failed" && <span className="ov-err">{t(`errors.${status.session.error.code}`)}</span>}
       </div>

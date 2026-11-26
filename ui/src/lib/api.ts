@@ -27,6 +27,15 @@ export type ErrorCode =
   | "VOICE_ENGINE_STOPPED"
   | "VOICE_TEST_FAILED"
   | "EXPORT_FAILED"
+  | "PROVIDER_AUTH"
+  | "PROVIDER_QUOTA"
+  | "PROVIDER_NETWORK"
+  | "PROVIDER_TIMEOUT"
+  | "PROVIDER_BAD_RESPONSE"
+  | "PROVIDER_UNSUPPORTED_LANG"
+  | "PROVIDER_NOT_CONFIGURED"
+  | "PROVIDER_HOST_BLOCKED"
+  | "SECRET_STORE"
   | "INTERNAL";
 
 /** Every backend error: a stable code (translated in the UI) and technical detail. */
@@ -72,7 +81,69 @@ export interface AppStatus {
   voice: VoiceSummary;
   pace: Pace;
   sessionStartedMs: number | null;
+  /** A cloud provider failed and a local one is used instead. */
+  providerNotice: AppError | null;
+  /** Some stage would send data to a cloud provider right now. */
+  cloudActive: boolean;
+  privateMode: boolean;
+  /** Speech-to-speech provider driving the session. */
+  liveProvider: string | null;
+  usage: Usage;
 }
+
+export interface Usage {
+  mtChars: Record<string, number>;
+  ttsChars: Record<string, number>;
+  s2sSeconds: Record<string, number>;
+}
+
+export type Stage = "stt" | "mt" | "tts" | "s2s";
+export type Formality = "normal" | "polite" | "veryPolite";
+export type ProfileId = "offline" | "balanced" | "cloudLive" | "custom";
+
+export interface ProviderOverrides {
+  mtModel: string;
+  ttsModel: string;
+  ttsVoice: string;
+  s2sModel: string;
+  baseUrl: string;
+}
+
+export interface ProviderSettings {
+  profile: ProfileId;
+  outMt: string;
+  outTts: string;
+  outS2s: string;
+  overrides: Record<string, ProviderOverrides>;
+  custom: { name: string; baseUrl: string; model: string; needsKey: boolean };
+  formality: Formality;
+  contextUtterances: number;
+  consents: Record<string, string>;
+  privateMode: boolean;
+}
+
+/** One provider as shown in AI models. Never contains a key, only its mask. */
+export interface ProviderView {
+  id: string;
+  name: string;
+  cloud: boolean;
+  stages: Stage[];
+  needsKey: boolean;
+  maskedKey: string | null;
+  keyUrl: string;
+  privacyUrl: string;
+  defaultMtModel: string;
+  defaultTtsModel: string;
+  defaultTtsVoice: string;
+  defaultS2sModel: string;
+}
+
+export const listProviders = () => invoke<ProviderView[]>("list_providers");
+export const setProviderKey = (id: string, key: string) => invoke<ProviderView[]>("set_provider_key", { id, key });
+export const deleteProviderKey = (id: string) => invoke<ProviderView[]>("delete_provider_key", { id });
+export const testProvider = (id: string) => invoke<void>("test_provider", { id });
+export const setPrivateMode = (on: boolean) => invoke<AppStatus>("set_private_mode", { on });
+export const openProviderLink = (id: string, link: "key" | "privacy") => invoke<void>("open_provider_link", { id, link });
 
 export type Pace = "live" | "sentence";
 
@@ -168,6 +239,7 @@ export interface Settings {
   hotkeys: Record<string, string>;
   cloneConsentAt: string | null;
   onboardingDone: boolean;
+  providers: ProviderSettings;
 }
 
 export const getSettings = () => invoke<Settings>("get_settings");

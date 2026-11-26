@@ -36,6 +36,8 @@ pub struct Settings {
     /// When the user agreed to the voice-clone rules (FR-VOI-5), RFC 3339.
     pub clone_consent_at: Option<String>,
     pub onboarding_done: bool,
+    /// Which provider runs each stage, consents, and per-provider options (FR-PRV).
+    pub providers: crate::provider::ProviderSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,6 +105,7 @@ impl Default for Settings {
             hotkeys: default_hotkeys(),
             clone_consent_at: None,
             onboarding_done: false,
+            providers: Default::default(),
         }
     }
 }
@@ -115,6 +118,13 @@ impl Settings {
         let o = &mut self.overlay;
         o.opacity = if o.opacity.is_finite() { o.opacity.clamp(0.4, 0.9) } else { 0.72 };
         o.lines = o.lines.clamp(1, 5);
+        self.providers.context_utterances = self.providers.context_utterances.min(10);
+        if self.providers.out_mt.is_empty() {
+            self.providers.out_mt = "apple".into();
+        }
+        if self.providers.out_tts.is_empty() {
+            self.providers.out_tts = "local".into();
+        }
         if !["s", "m", "l", "xl"].contains(&o.text_size.as_str()) {
             o.text_size = "m".into();
         }

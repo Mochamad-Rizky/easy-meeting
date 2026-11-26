@@ -20,8 +20,28 @@ use crate::commands::publish;
 use crate::outgoing::route_mic_block;
 use crate::state::AppState;
 
-/// Where translated-mic audio goes while a session runs (the Apple helper).
-pub type AudioSink = Arc<Mutex<Option<Arc<AppleHelper>>>>;
+/// Where translated-mic audio goes while a session runs.
+#[derive(Clone)]
+pub enum Sink {
+    /// Apple dictation in the Swift helper (local pipeline).
+    Helper(Arc<AppleHelper>),
+    /// A speech-to-speech provider (100 ms PCM16 chunks at 16 kHz). Full queue → drop:
+    /// late audio must never be sent.
+    Live(mpsc::Sender<Vec<i16>>),
+}
+
+impl Sink {
+    pub fn send(&self, chunk: &[i16]) {
+        match self {
+            Sink::Helper(h) => h.send_audio(chunk),
+            Sink::Live(tx) => {
+                let _ = tx.try_send(chunk.to_vec());
+            }
+        }
+    }
+}
+
+pub type AudioSink = Arc<Mutex<Option<Sink>>>;
 
 pub struct AudioEngine {
     streams: AudioStreams,
@@ -71,10 +91,10 @@ impl AudioEngine {
                 }
                 if let Some(g) = tr {
                     chunker.push(&f32_to_i16(&to_helper.process(&g)));
-                    let helper = slot.lock().clone();
+                    let sink = slot.lock().clone();
                     while let Some(c) = chunker.pop_chunk() {
-                        if let Some(h) = &helper {
-                            h.send_audio(&c);
+                        if let Some(s) = &sink {
+                            s.send(&c);
                         }
                     }
                 }

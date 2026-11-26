@@ -33,6 +33,21 @@ pub enum ErrorCode {
     VoiceEngineStopped,
     VoiceTestFailed,
     ExportFailed,
+    /// The provider rejected the API key (401/403).
+    ProviderAuth,
+    /// Rate limit or quota exhausted (429).
+    ProviderQuota,
+    /// No connection, DNS failure, TLS error, or 5xx.
+    ProviderNetwork,
+    ProviderTimeout,
+    /// The provider answered with something we could not use.
+    ProviderBadResponse,
+    ProviderUnsupportedLang,
+    /// No API key or required setting (model, voice, URL) for this provider.
+    ProviderNotConfigured,
+    /// A request to a host outside the provider's allowlist was refused (NFR-S10).
+    ProviderHostBlocked,
+    SecretStore,
     Internal,
 }
 

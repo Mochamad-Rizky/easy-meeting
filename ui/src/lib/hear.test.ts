@@ -16,6 +16,11 @@ const base: AppStatus = {
   voice: { source: "system", engine: { state: "off" }, enrolled: false, recording: false },
   pace: "live",
   sessionStartedMs: 0,
+  providerNotice: null,
+  cloudActive: false,
+  privateMode: false,
+  liveProvider: null,
+  usage: { mtChars: {}, ttsChars: {}, s2sSeconds: {} },
 };
 const s = (patch: Partial<AppStatus>): AppStatus => ({ ...base, ...patch });
 
@@ -38,6 +43,12 @@ describe("whatTheyHear", () => {
     const clone = { source: "clone" as const, enrolled: true, recording: false };
     expect(whatTheyHear(s({ voice: { ...clone, engine: { state: "ready" } } }))).toEqual({ hear: "voiceClone", chip: "clone", tone: "ai" });
     expect(whatTheyHear(s({ voice: { ...clone, engine: { state: "starting" } } })).hear).toBe("voiceCloneNotReady");
+  });
+  it("cloud voices are named, private mode keeps the local voice", () => {
+    expect(whatTheyHear(s({ liveProvider: "Google Gemini" })).hear).toBe("voiceLive");
+    const ps = { outTts: "elevenlabs", consents: { elevenlabs: "2026" } } as never;
+    expect(whatTheyHear(s({}), true, ps).chip).toBe("cloudVoice");
+    expect(whatTheyHear(s({ privateMode: true }), true, ps).hear).toBe("voiceSystem");
   });
   it("text and original modes keep the original voice", () => {
     expect(whatTheyHear(s({ mode: "text" })).chip).toBe("text");

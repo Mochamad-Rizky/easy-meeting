@@ -1,7 +1,9 @@
 pub mod apple;
 pub mod audio;
 pub mod error;
+pub mod provider;
 pub mod router;
+pub mod secrets;
 pub mod settings;
 pub mod transcript;
 pub mod voice;

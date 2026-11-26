@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ComponentType } from "react";
-import { AudioLines, Cable, Info, Radio, ScrollText, Settings as SettingsIcon, type LucideIcon } from "lucide-react";
-import { ErrorBanner, Toast, type ToastState } from "./components/ui";
+import { AudioLines, Cable, Cpu, Info, Radio, ScrollText, Settings as SettingsIcon, type LucideIcon } from "lucide-react";
+import { Banner, Button, ErrorBanner, Toast, type ToastState } from "./components/ui";
 import { I18nProvider, resolveLocale, useI18n } from "./i18n";
 import { toAppError, type AppError } from "./lib/api";
 import { useSettings } from "./lib/useSettings";
@@ -8,6 +8,7 @@ import { useStatus } from "./lib/useStatus";
 import { useTranscript } from "./lib/useTranscript";
 import AboutScreen from "./screens/AboutScreen";
 import DevicesScreen from "./screens/DevicesScreen";
+import ModelsScreen from "./screens/ModelsScreen";
 import SessionScreen, { SessionBadge } from "./screens/SessionScreen";
 import SettingsScreen from "./screens/SettingsScreen";
 import TranscriptScreen from "./screens/TranscriptScreen";
@@ -18,6 +19,7 @@ const NAV: { id: ScreenId; icon: LucideIcon; Screen: ComponentType<ScreenProps> 
   { id: "session", icon: Radio, Screen: SessionScreen },
   { id: "transcript", icon: ScrollText, Screen: TranscriptScreen },
   { id: "voice", icon: AudioLines, Screen: VoiceScreen },
+  { id: "models", icon: Cpu, Screen: ModelsScreen },
   { id: "devices", icon: Cable, Screen: DevicesScreen },
   { id: "settings", icon: SettingsIcon, Screen: SettingsScreen },
   { id: "about", icon: Info, Screen: AboutScreen },
@@ -53,7 +55,7 @@ function Shell(props: Pick<ScreenProps, "status" | "setStatus" | "settings" | "u
     }
   }, []);
 
-  // ⌘1…⌘6 switch screens, ⌘, opens Settings (UI spec §4.2).
+  // ⌘1…⌘7 switch screens, ⌘, opens Settings (UI spec §4.2).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey || e.altKey || e.ctrlKey) return;
@@ -72,6 +74,7 @@ function Shell(props: Pick<ScreenProps, "status" | "setStatus" | "settings" | "u
   const needsAttention: Partial<Record<ScreenId, boolean>> = {
     devices: !status.blackholeFound || !status.inputDevice,
     voice: status.voice.engine.state === "failed",
+    models: status.providerNotice !== null && !status.privateMode,
   };
   const { Screen } = NAV.find((n) => n.id === screen)!;
   const screenProps: ScreenProps = {
@@ -121,6 +124,13 @@ function Shell(props: Pick<ScreenProps, "status" | "setStatus" | "settings" | "u
                 else setDismissed(JSON.stringify(status.lastError));
               }}
             />
+          </div>
+        )}
+        {status.providerNotice && !status.privateMode && screen !== "models" && (
+          <div className="screen error-slot">
+            <Banner tone="warn" title={t("models.fallback")} actions={<Button variant="plain" onClick={() => setScreen("models")}>{t("models.open")}</Button>}>
+              <p className="hint">{t("models.fallbackBody", { detail: t(`errors.${status.providerNotice.code}`) })}</p>
+            </Banner>
           </div>
         )}
         <Screen {...screenProps} />

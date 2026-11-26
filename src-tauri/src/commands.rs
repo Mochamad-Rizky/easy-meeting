@@ -29,9 +29,24 @@ pub struct AppStatus {
     pub voice: VoiceSummary,
     pub pace: Pace,
     pub session_started_ms: Option<u64>,
+    /// A cloud provider failed and a local one is used instead.
+    pub provider_notice: Option<AppError>,
+    /// Some stage would send data to a cloud provider right now (FR-PRV-7).
+    pub cloud_active: bool,
+    pub private_mode: bool,
+    /// Speech-to-speech provider driving the session, if any.
+    pub live_provider: Option<String>,
+    pub usage: em_core::provider::Usage,
 }
 
-pub fn build_status(rt: &RuntimeStatus, router: &OutgoingRouter, voice: &VoiceSummary, pace: Pace) -> AppStatus {
+pub fn build_status(
+    rt: &RuntimeStatus,
+    router: &OutgoingRouter,
+    voice: &VoiceSummary,
+    pace: Pace,
+    ps: &em_core::provider::ProviderSettings,
+    usage: em_core::provider::Usage,
+) -> AppStatus {
     AppStatus {
         blackhole_found: rt.blackhole_found,
         input_device: rt.input_device.clone(),
@@ -46,6 +61,11 @@ pub fn build_status(rt: &RuntimeStatus, router: &OutgoingRouter, voice: &VoiceSu
         voice: voice.clone(),
         pace,
         session_started_ms: rt.session_started_ms,
+        provider_notice: rt.provider_notice.clone(),
+        cloud_active: ps.uses_cloud(),
+        private_mode: ps.private_mode,
+        live_provider: rt.live_provider.clone(),
+        usage,
     }
 }
 
@@ -53,7 +73,9 @@ pub fn current_status(state: &AppState) -> AppStatus {
     let rt = state.runtime.lock().clone();
     let router = state.router.lock().clone();
     let voice = state.voice.lock().summary();
-    build_status(&rt, &router, &voice, *state.pace.lock())
+    let ps = state.settings.lock().providers.clone();
+    let usage = state.providers.usage.lock().clone();
+    build_status(&rt, &router, &voice, *state.pace.lock(), &ps, usage)
 }
 
 /// Snapshot the status and broadcast it to every window.
@@ -342,6 +364,77 @@ pub async fn test_voice(state: State<'_, AppState>, text: String, lang: String) 
     Ok(())
 }
 
+#[tauri::command]
+pub fn list_providers(state: State<'_, AppState>) -> Vec<crate::providers::ProviderView> {
+    let ps = state.settings.lock().providers.clone();
+    crate::providers::list(&state.providers, &ps)
+}
+
+/// Save an API key (Keychain in release builds). The key never comes back to the UI.
+#[tauri::command]
+pub fn set_provider_key(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    key: String,
+) -> AppResult<Vec<crate::providers::ProviderView>> {
+    state.providers.set_key(&id, &key)?;
+    state.runtime.lock().provider_notice = None;
+    publish(&app, &state);
+    Ok(list_providers(state))
+}
+
+#[tauri::command]
+pub fn delete_provider_key(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<Vec<crate::providers::ProviderView>> {
+    state.providers.delete_key(&id)?;
+    publish(&app, &state);
+    Ok(list_providers(state))
+}
+
+/// Make the smallest real request to check the key and settings.
+#[tauri::command]
+pub async fn test_provider(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let ps = state.settings.lock().providers.clone();
+    crate::providers::test(&state.providers, &ps, &id).await
+}
+
+/// Open a provider's key or privacy page. Only URLs from the built-in catalog.
+#[tauri::command]
+pub fn open_provider_link(id: String, link: String) -> AppResult<()> {
+    let p = em_core::provider::info(&id).or_code(ErrorCode::Internal)?;
+    let url = if link == "privacy" { p.privacy_url } else { p.key_url };
+    if !url.starts_with("https://") {
+        return Err(AppError::new(ErrorCode::Internal, "no link"));
+    }
+    std::process::Command::new("open").arg(url).spawn().or_code(ErrorCode::Internal)?;
+    Ok(())
+}
+
+/// Force every stage to local providers right now (FR-PRV-14).
+#[tauri::command]
+pub fn set_private_mode(app: AppHandle, state: State<'_, AppState>, on: bool) -> AppStatus {
+    let saved = state.update_settings(|s| s.providers.private_mode = on);
+    if on {
+        if let Some(q) = state.tts_queue.lock().take() {
+            q.cancel();
+        }
+        // Stop streaming the mic to a speech-to-speech provider immediately.
+        let helper = state.helper.lock().clone();
+        if let (Some(engine), Some(h)) = (state.engine.lock().as_ref(), helper) {
+            *engine.sink.lock() = Some(crate::engine::Sink::Helper(h));
+        }
+        let mut rt = state.runtime.lock();
+        rt.provider_notice = None;
+        rt.live_provider = None;
+    }
+    let _ = app.emit("settings", &saved);
+    publish(&app, &state)
+}
+
 /// The quick toggle flips between the primary and the secondary language.
 pub fn next_my_lang(current: &str, primary: &str, secondary: &str) -> String {
     if current == primary { secondary } else { primary }.to_string()
@@ -357,6 +450,10 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 pub fn update_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> Settings {
     let saved = state.update_settings(|s| *s = settings);
     state.router.lock().passthrough_when_idle = saved.passthrough_when_idle;
+    // Provider or voice may have changed: the next sentence builds a fresh cloud voice queue.
+    if let Some(q) = state.tts_queue.lock().take() {
+        q.cancel();
+    }
     apply_overlay_settings(&app, &saved);
     let _ = app.emit("settings", &saved);
     publish(&app, &state);
@@ -549,12 +646,20 @@ mod tests {
 
     #[test]
     fn status_serializes_for_ui() {
-        let st = build_status(&RuntimeStatus::default(), &router(), &VoiceSummary::default(), Pace::Live);
+        let st = build_status(
+            &RuntimeStatus::default(),
+            &router(),
+            &VoiceSummary::default(),
+            Pace::Live,
+            &Default::default(),
+            Default::default(),
+        );
         let json = serde_json::to_string(&st).unwrap();
         assert!(json.contains("\"session\":{\"state\":\"idle\"}"));
         assert!(json.contains("\"mode\":\"voice\""));
         assert!(json.contains("\"source\":\"system\""));
         assert!(!json.contains("apiKey"));
+        assert!(json.contains("\"cloudActive\":false"));
         assert!(json.contains("\"pace\":\"live\""));
     }
 

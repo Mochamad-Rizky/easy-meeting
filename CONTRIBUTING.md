@@ -26,6 +26,13 @@ npm run tauri dev      # builds the Swift helper, starts Vite and the app
 Two windows open: the control window and the transparent overlay. When run through
 `npm run tauri dev`, macOS attributes microphone permission to your terminal app.
 
+### API keys in development
+
+Release builds store cloud provider keys in the macOS Keychain. Unsigned development builds
+change their code signature on every rebuild, which would make the Keychain prompt each time, so
+debug builds store keys as owner-only files in
+`~/Library/Application Support/dev.easymeeting.app/dev-secrets/` instead. Use test keys there.
+
 ## Project layout
 
 | Path | What it is |

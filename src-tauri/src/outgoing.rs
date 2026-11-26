@@ -1,5 +1,7 @@
-//! Outgoing pipeline, fully offline:
+//! Outgoing pipeline. Local by default:
 //! mic → Apple dictation (helper) → Apple Translation → clone voice or system voice → BlackHole.
+//! Each stage can use a cloud provider instead (FR-PRV), and a speech-to-speech provider can
+//! replace the whole chain. Every cloud failure falls back to the local stage.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -12,6 +14,9 @@ use em_core::audio::pcm::i16_to_f32;
 use em_core::audio::resample::StreamResampler;
 use em_core::audio::CLONE_OUT_HZ;
 use em_core::error::{AppError, ErrorCode};
+use em_core::provider::live::{spawn_live_translate, ConnState, LiveConfig, LiveEvent};
+use em_core::provider::tts::{TtsFailure, TtsQueue, TTS_HZ};
+use em_core::provider::Stage;
 use em_core::router::{OutgoingRouter, Routing};
 use em_core::transcript::{next_line_id, now_ms, Direction, LineStatus, TranscriptLine};
 use em_core::voice::queue::CloneQueue;
@@ -72,12 +77,16 @@ struct Speaker {
     app: AppHandle,
     helper: Arc<AppleHelper>,
     clone_tx: mpsc::UnboundedSender<Vec<i16>>,
+    tts_failed: mpsc::UnboundedSender<TtsFailure>,
 }
 
 impl Speaker {
     fn speak(&self, text: String) {
         let state = self.app.state::<AppState>();
         let their_lang = state.router.lock().their_lang.clone();
+        if self.cloud(&text, &their_lang, &state) {
+            return;
+        }
         match audio_source(&state) {
             AudioSource::Clone => {
                 let client = state.voice.lock().client.clone();
@@ -106,6 +115,178 @@ impl Speaker {
         let id = self.helper.speak(&text, lang);
         state.system_speech.lock().insert(id);
     }
+
+    /// Queue `text` on the chosen cloud voice; false when no cloud voice is usable.
+    fn cloud(&self, text: &str, lang: &str, state: &AppState) -> bool {
+        let ps = state.settings.lock().providers.clone();
+        let Some(ep) = state.providers.endpoint(&ps, &ps.out_tts, Stage::Tts) else {
+            *state.tts_queue.lock() = None;
+            return false;
+        };
+        *state.providers.usage.lock().tts_chars.entry(ep.id.clone()).or_default() += text.chars().count() as u64;
+        let mut slot = state.tts_queue.lock();
+        let q = slot.get_or_insert_with(|| TtsQueue::spawn(ep, self.clone_tx.clone(), self.tts_failed.clone()));
+        q.say(text.to_string(), lang.to_string());
+        true
+    }
+}
+
+/// A finished dictation result waiting for translation.
+struct Utterance {
+    id: u64,
+    at: u64,
+    text: String,
+    source: String,
+    target: String,
+    epoch: u64,
+}
+
+/// Translates utterances one at a time so speech never comes out of order, keeping the
+/// last few originals as context for LLM translators (FR-PRV-12).
+async fn translate_worker(
+    app: AppHandle,
+    helper: Arc<AppleHelper>,
+    speaker: Speaker,
+    mut rx: mpsc::UnboundedReceiver<Utterance>,
+) {
+    let mut context: std::collections::VecDeque<String> = Default::default();
+    while let Some(u) = rx.recv().await {
+        let state = app.state::<AppState>();
+        let keep = state.settings.lock().providers.context_utterances as usize;
+        let ctx: Vec<String> = context.iter().cloned().collect();
+        match crate::providers::translate_text(&app, &helper, &u.text, &u.source, &u.target, &ctx).await {
+            Ok(translated) => {
+                let current = state.cancel_epoch.load(Ordering::SeqCst) == u.epoch;
+                let to_output = state.router.lock().decide().translation_to_output;
+                let status = if current { LineStatus::Done } else { LineStatus::Cancelled };
+                let line =
+                    TranscriptLine::new(u.id, Direction::Me, u.text.clone(), u.at).with(status, translated.clone());
+                let _ = app.emit("transcript", &line);
+                if current && to_output {
+                    speaker.speak(translated);
+                }
+            }
+            Err(e) => {
+                tracing::warn!("translate failed: {e}");
+                let line = TranscriptLine::new(u.id, Direction::Me, u.text.clone(), u.at).with(LineStatus::Failed, "");
+                let _ = app.emit("transcript", &line);
+                state.runtime.lock().last_error = Some(AppError::new(ErrorCode::TranslateFailed, e));
+                publish(&app, &state);
+            }
+        }
+        context.push_back(u.text);
+        while context.len() > keep {
+            context.pop_front();
+        }
+    }
+}
+
+/// Speech-to-speech session (e.g. Gemini Live) replacing dictation, translation and speech.
+/// While it is connecting or reconnecting, mic audio goes to the local pipeline instead, and a
+/// permanent failure switches to the local pipeline for the rest of the session (FR-PRV-8, AG4).
+fn start_live(
+    app: &AppHandle,
+    cfg: &SessionConfig,
+    engine: &AudioEngine,
+    helper: Arc<AppleHelper>,
+    audio_tx: mpsc::UnboundedSender<Vec<i16>>,
+) -> Option<tauri::async_runtime::JoinHandle<()>> {
+    let state = app.state::<AppState>();
+    let ps = state.settings.lock().providers.clone();
+    let ep = state.providers.endpoint(&ps, &ps.out_s2s, Stage::S2s)?;
+    let key = ep.key.clone()?;
+    let mut handle = spawn_live_translate(LiveConfig::new(key, ep.s2s_model.clone(), cfg.their_lang.clone()));
+    let live_sink = crate::engine::Sink::Live(handle.audio_tx.clone());
+    let local_sink = crate::engine::Sink::Helper(helper);
+    state.runtime.lock().live_provider = Some(ep.name.clone());
+    let sink = engine.sink.clone();
+    let app = app.clone();
+    Some(tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let mut line_id = next_line_id();
+        let mut at: Option<u64> = None;
+        let (mut original, mut translated) = (String::new(), String::new());
+        let mut turn_epoch = state.cancel_epoch.load(Ordering::SeqCst);
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
+        loop {
+            let private = || state.settings.lock().providers.private_mode;
+            let ev = tokio::select! {
+                ev = handle.events_rx.recv() => match ev { Some(ev) => ev, None => break },
+                _ = tick.tick() => {
+                    // Private mode turned on: the command already rerouted the mic; end the session.
+                    if private() { break } else { continue }
+                }
+            };
+            match ev {
+                LiveEvent::InputTranscript { text, .. } | LiveEvent::OutputTranscript { text, .. }
+                    if text.trim().is_empty() => {}
+                LiveEvent::InputTranscript { text, .. } => {
+                    original.push_str(&text);
+                    let at = *at.get_or_insert_with(now_ms);
+                    let status = if translated.is_empty() { LineStatus::Partial } else { LineStatus::Done };
+                    let line = TranscriptLine::new(line_id, Direction::Me, original.trim().into(), at)
+                        .with(status, translated.trim());
+                    let _ = app.emit("transcript", &line);
+                }
+                LiveEvent::OutputTranscript { text, .. } => {
+                    translated.push_str(&text);
+                    let at = *at.get_or_insert_with(now_ms);
+                    let line = TranscriptLine::new(line_id, Direction::Me, original.trim().into(), at)
+                        .with(LineStatus::Done, translated.trim());
+                    let _ = app.emit("transcript", &line);
+                }
+                LiveEvent::Audio(pcm) => {
+                    // A cancel during this turn silences the rest of the turn.
+                    let current = state.cancel_epoch.load(Ordering::SeqCst) == turn_epoch;
+                    if current && state.router.lock().decide().translation_to_output {
+                        *state.providers.usage.lock().s2s_seconds.entry(ep.id.clone()).or_default() +=
+                            pcm.len() as f64 / TTS_HZ as f64;
+                        let _ = audio_tx.send(pcm);
+                    }
+                }
+                LiveEvent::TurnComplete => {
+                    if !original.trim().is_empty() || !translated.trim().is_empty() {
+                        let current = state.cancel_epoch.load(Ordering::SeqCst) == turn_epoch;
+                        let status = if current { LineStatus::Done } else { LineStatus::Cancelled };
+                        let line = TranscriptLine::new(
+                            line_id,
+                            Direction::Me,
+                            original.trim().into(),
+                            at.unwrap_or_else(now_ms),
+                        )
+                        .with(status, translated.trim());
+                        let _ = app.emit("transcript", &line);
+                        line_id = next_line_id();
+                    }
+                    (original, translated, at) = (String::new(), String::new(), None);
+                    turn_epoch = state.cancel_epoch.load(Ordering::SeqCst);
+                }
+                LiveEvent::Connection(ConnState::Connected) => {
+                    if private() {
+                        break;
+                    }
+                    *sink.lock() = Some(live_sink.clone());
+                    crate::providers::note_success(&app, &ep.id);
+                }
+                LiveEvent::Connection(ConnState::Connecting | ConnState::Reconnecting { .. }) => {
+                    *sink.lock() = Some(local_sink.clone());
+                }
+                LiveEvent::Connection(ConnState::Failed { reason, auth }) => {
+                    let code = if auth { ErrorCode::ProviderAuth } else { ErrorCode::ProviderNetwork };
+                    crate::providers::note_failure(&app, &ep, &AppError::new(code, reason));
+                    *sink.lock() = Some(local_sink.clone());
+                    state.runtime.lock().live_provider = None;
+                    publish(&app, &state);
+                    break;
+                }
+                LiveEvent::SetupComplete | LiveEvent::ResumptionHandle(_) | LiveEvent::GoAway => {}
+            }
+        }
+        // Ended (failure or private mode): the local pipeline carries on.
+        *sink.lock() = Some(local_sink);
+        state.runtime.lock().live_provider = None;
+        publish(&app, &state);
+    }))
 }
 
 pub struct OutgoingSession {
@@ -113,6 +294,7 @@ pub struct OutgoingSession {
     stop_tx: oneshot::Sender<()>,
     events_task: tauri::async_runtime::JoinHandle<()>,
     clone_audio_task: tauri::async_runtime::JoinHandle<()>,
+    aux_tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
     app: AppHandle,
 }
 
@@ -134,17 +316,18 @@ impl OutgoingSession {
         let helper = Arc::new(helper);
         let pace = *app.state::<AppState>().pace.lock();
         helper.start_speech(speech_locale(&cfg.my_lang), pace);
-        *engine.sink.lock() = Some(helper.clone());
+        *engine.sink.lock() = Some(crate::engine::Sink::Helper(helper.clone()));
         let state = app.state::<AppState>();
         *state.helper.lock() = Some(helper.clone());
 
         let mixer: OutputMixer = engine.mixer.clone();
         let out_hz = engine.out_hz;
 
-        // Clone voice (PCM16 24 kHz) → BlackHole.
+        // Clone voice, cloud TTS and speech-to-speech audio (all PCM16 24 kHz) → BlackHole.
         let (clone_tx, mut clone_rx) = mpsc::unbounded_channel::<Vec<i16>>();
         let (m2, r2) = (mixer.clone(), router.clone());
         let clone_audio_task = tauri::async_runtime::spawn(async move {
+            debug_assert_eq!(CLONE_OUT_HZ, TTS_HZ);
             let Ok(mut to_out) = StreamResampler::new(CLONE_OUT_HZ, out_hz) else { return };
             while let Some(pcm) = clone_rx.recv().await {
                 if r2.lock().decide().translation_to_output {
@@ -153,7 +336,29 @@ impl OutgoingSession {
             }
         });
 
-        let speaker = Speaker { app: app.clone(), helper: helper.clone(), clone_tx };
+        // Cloud voice failed for a sentence: say it with the system voice (AG4).
+        let (tts_failed, mut tts_failed_rx) = mpsc::unbounded_channel::<TtsFailure>();
+        let (app_f, helper_f) = (app.clone(), helper.clone());
+        let fallback_task = tauri::async_runtime::spawn(async move {
+            while let Some(f) = tts_failed_rx.recv().await {
+                let state = app_f.state::<AppState>();
+                let ps = state.settings.lock().providers.clone();
+                if let Ok(ep) = ps.endpoint(&ps.out_tts, Stage::Tts, &|i| state.providers.key(i)) {
+                    crate::providers::note_failure(&app_f, &ep, &f.error);
+                }
+                *state.tts_queue.lock() = None;
+                if state.router.lock().decide().translation_to_output {
+                    let id = helper_f.speak(&f.text, &f.lang);
+                    state.system_speech.lock().insert(id);
+                }
+            }
+        });
+
+        let speaker = Speaker { app: app.clone(), helper: helper.clone(), clone_tx: clone_tx.clone(), tts_failed };
+        let (utter_tx, utter_rx) = mpsc::unbounded_channel::<Utterance>();
+        let worker_task =
+            tauri::async_runtime::spawn(translate_worker(app.clone(), helper.clone(), speaker.clone(), utter_rx));
+        let live_task = start_live(&app, &cfg, engine, helper.clone(), clone_tx);
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
         let session_app = app.clone();
         let events_task = tauri::async_runtime::spawn(async move {
@@ -192,29 +397,7 @@ impl OutgoingSession {
                                     continue;
                                 }
                                 let epoch = state.cancel_epoch.load(Ordering::SeqCst);
-                                let (app2, helper2, speaker2, router2) = (app.clone(), helper.clone(), speaker.clone(), router.clone());
-                                tauri::async_runtime::spawn(async move {
-                                    let state = app2.state::<AppState>();
-                                    match helper2.translate(&with_terminal_period(&text), &source, &target).await {
-                                        Ok(translated) => {
-                                            let current = state.cancel_epoch.load(Ordering::SeqCst) == epoch;
-                                            let to_output = router2.lock().decide().translation_to_output;
-                                            let status = if current { LineStatus::Done } else { LineStatus::Cancelled };
-                                            let line = TranscriptLine::new(id, Direction::Me, text, at).with(status, translated.clone());
-                                            let _ = app2.emit("transcript", &line);
-                                            if current && to_output {
-                                                speaker2.speak(translated);
-                                            }
-                                        }
-                                        Err(e) => {
-                                            tracing::warn!("translate failed: {e}");
-                                            let line = TranscriptLine::new(id, Direction::Me, text, at).with(LineStatus::Failed, "");
-                                            let _ = app2.emit("transcript", &line);
-                                            state.runtime.lock().last_error = Some(AppError::new(ErrorCode::TranslateFailed, e));
-                                            publish(&app2, &state);
-                                        }
-                                    }
-                                });
+                                let _ = utter_tx.send(Utterance { id, at, text, source, target, epoch });
                             }
                             SpeechEvent::Audio { id, samples, rate } => {
                                 if !state.system_speech.lock().contains(&id) || !router.lock().decide().translation_to_output {
@@ -244,7 +427,9 @@ impl OutgoingSession {
             }
         });
 
-        Ok(Self { sink: engine.sink.clone(), stop_tx, events_task, clone_audio_task, app: session_app })
+        let mut aux_tasks = vec![fallback_task, worker_task];
+        aux_tasks.extend(live_task);
+        Ok(Self { sink: engine.sink.clone(), stop_tx, events_task, clone_audio_task, aux_tasks, app: session_app })
     }
 
     pub async fn stop(self) {
@@ -255,6 +440,13 @@ impl OutgoingSession {
         if let Some(q) = state.clone_queue.lock().take() {
             q.cancel();
         }
+        if let Some(q) = state.tts_queue.lock().take() {
+            q.cancel();
+        }
+        for t in self.aux_tasks {
+            t.abort();
+        }
+        state.runtime.lock().live_provider = None;
         // Dropping the last Arc closes the helper's stdin; it exits on its own.
         state.helper.lock().take();
         state.system_speech.lock().clear();

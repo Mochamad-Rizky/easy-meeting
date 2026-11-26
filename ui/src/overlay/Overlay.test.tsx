@@ -18,6 +18,11 @@ const status: AppStatus = {
   voice: { source: "clone", engine: { state: "ready" }, enrolled: true, recording: false },
   pace: "live",
   sessionStartedMs: 0,
+  providerNotice: null,
+  cloudActive: false,
+  privateMode: false,
+  liveProvider: null,
+  usage: { mtChars: {}, ttsChars: {}, s2sSeconds: {} },
 };
 const settings = {
   uiLanguage: "id",

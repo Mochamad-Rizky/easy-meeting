@@ -1,7 +1,7 @@
 import type { AppError, AppStatus, Settings, TranscriptLine } from "../lib/api";
 import type { ToastState } from "../components/ui";
 
-export type ScreenId = "session" | "transcript" | "voice" | "devices" | "settings" | "about";
+export type ScreenId = "session" | "transcript" | "voice" | "models" | "devices" | "settings" | "about";
 
 /** What every screen receives from the app shell. */
 export interface ScreenProps {
