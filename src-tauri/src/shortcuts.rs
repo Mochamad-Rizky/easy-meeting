@@ -8,14 +8,8 @@ use crate::commands;
 use crate::state::AppState;
 
 /// Control+Option avoids Cmd+Shift+3/4/5, which macOS reserves for screenshots.
-pub const SHORTCUTS: [&str; 6] = [
-    "Control+Alt+1",
-    "Control+Alt+2",
-    "Control+Alt+3",
-    "Control+Alt+M",
-    "Control+Alt+X",
-    "Control+Alt+L",
-];
+pub const SHORTCUTS: [&str; 6] =
+    ["Control+Alt+1", "Control+Alt+2", "Control+Alt+3", "Control+Alt+M", "Control+Alt+X", "Control+Alt+L"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {

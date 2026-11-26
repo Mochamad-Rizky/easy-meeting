@@ -33,10 +33,7 @@ pub struct SessionConfig {
 
 /// Split one mic block into (to virtual-mic output, to the translator).
 pub fn route_mic_block(routing: Routing, block: &[f32]) -> (Option<Vec<f32>>, Option<Vec<f32>>) {
-    (
-        routing.mic_to_output.then(|| block.to_vec()),
-        routing.mic_to_translator.then(|| block.to_vec()),
-    )
+    (routing.mic_to_output.then(|| block.to_vec()), routing.mic_to_translator.then(|| block.to_vec()))
 }
 
 /// Apple dictation gives no punctuation for Indonesian; a final period keeps
@@ -128,7 +125,9 @@ impl OutgoingSession {
     ) -> anyhow::Result<Self> {
         let exe = helper_path();
         if !exe.is_file() {
-            anyhow::bail!("helper Apple belum di-build — jalankan `swift build -c release --package-path apple-helper`");
+            anyhow::bail!(
+                "helper Apple belum di-build — jalankan `swift build -c release --package-path apple-helper`"
+            );
         }
         let (helper, mut events) = AppleHelper::spawn(&exe, &[])?;
         let helper = Arc::new(helper);

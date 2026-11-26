@@ -14,7 +14,9 @@ async fn serve_once(status: &'static str, chunks: Vec<Vec<u8>>) -> (String, toki
         let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
         s.write_all(head.as_bytes()).await.unwrap();
         for c in chunks {
-            if s.write_all(format!("{:x}\r\n", c.len()).as_bytes()).await.is_err() { break; }
+            if s.write_all(format!("{:x}\r\n", c.len()).as_bytes()).await.is_err() {
+                break;
+            }
             let _ = s.write_all(&c).await;
             let _ = s.write_all(b"\r\n").await;
             let _ = s.flush().await;

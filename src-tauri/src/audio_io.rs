@@ -20,16 +20,11 @@ pub struct DeviceProbe {
 }
 
 pub fn find_output_device(name_contains: &str) -> Option<cpal::Device> {
-    cpal::default_host()
-        .output_devices()
-        .ok()?
-        .find(|d| d.to_string().contains(name_contains))
+    cpal::default_host().output_devices().ok()?.find(|d| d.to_string().contains(name_contains))
 }
 
 pub fn default_input() -> anyhow::Result<cpal::Device> {
-    cpal::default_host()
-        .default_input_device()
-        .ok_or_else(|| anyhow::anyhow!("Mikrofon tidak ditemukan"))
+    cpal::default_host().default_input_device().ok_or_else(|| anyhow::anyhow!("Mikrofon tidak ditemukan"))
 }
 
 /// Virtual devices (BlackHole) must never be used as the mic: the app would

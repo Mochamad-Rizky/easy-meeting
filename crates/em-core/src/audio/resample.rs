@@ -16,13 +16,7 @@ impl StreamResampler {
             None
         } else {
             let chunk = (from_hz as usize / 100).max(1);
-            Some(Fft::<f32>::new(
-                from_hz as usize,
-                to_hz as usize,
-                chunk,
-                1,
-                FixedSync::Input,
-            )?)
+            Some(Fft::<f32>::new(from_hz as usize, to_hz as usize, chunk, 1, FixedSync::Input)?)
         };
         Ok(Self { inner, pending: Vec::new() })
     }
@@ -39,8 +33,7 @@ impl StreamResampler {
             if self.pending.len() < need {
                 break;
             }
-            let block = InterleavedSlice::new(&self.pending[..need], 1, need)
-                .expect("block size matches");
+            let block = InterleavedSlice::new(&self.pending[..need], 1, need).expect("block size matches");
             match rs.process(&block, None) {
                 Ok(buf) => out.extend(buf.take_data()),
                 Err(_) => break,
@@ -57,9 +50,7 @@ mod tests {
 
     fn sine(hz: f32, rate: u32, secs: f32) -> Vec<f32> {
         let n = (rate as f32 * secs) as usize;
-        (0..n)
-            .map(|i| (2.0 * std::f32::consts::PI * hz * i as f32 / rate as f32).sin() * 0.5)
-            .collect()
+        (0..n).map(|i| (2.0 * std::f32::consts::PI * hz * i as f32 / rate as f32).sin() * 0.5).collect()
     }
 
     fn run(from: u32, to: u32, piece: usize, input: &[f32]) -> Vec<f32> {

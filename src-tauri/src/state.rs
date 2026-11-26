@@ -16,7 +16,9 @@ pub enum SessionState {
     Idle,
     Connecting,
     Live,
-    Failed { reason: String },
+    Failed {
+        reason: String,
+    },
 }
 
 /// Runtime facts shown in the UI.

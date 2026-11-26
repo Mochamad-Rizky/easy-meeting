@@ -262,7 +262,12 @@ pub async fn test_voice(state: State<'_, AppState>, text: String, lang: String) 
         .await
         .map_err(|e| e.to_string())?;
     let path = std::env::temp_dir().join("easy-meeting-voice-test.wav");
-    let spec = hound::WavSpec { channels: 1, sample_rate: 24_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 24_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
     let mut w = hound::WavWriter::create(&path, spec).map_err(|e| e.to_string())?;
     for s in pcm {
         w.write_sample(s).map_err(|e| e.to_string())?;
@@ -280,16 +285,10 @@ pub fn transcript_file_name(unix_secs: u64) -> String {
 #[tauri::command]
 pub fn export_transcript(app: AppHandle, markdown: String) -> Result<String, String> {
     use tauri::Manager;
-    let dir = app
-        .path()
-        .document_dir()
-        .map_err(|e| e.to_string())?
-        .join("Easy Meeting");
+    let dir = app.path().document_dir().map_err(|e| e.to_string())?.join("Easy Meeting");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or_default();
+    let secs =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
     let path = dir.join(transcript_file_name(secs));
     std::fs::write(&path, markdown).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
@@ -301,7 +300,14 @@ mod tests {
     use em_core::router::{OutgoingMode, OutgoingRouter};
 
     fn router() -> OutgoingRouter {
-        OutgoingRouter { mode: OutgoingMode::Voice, muted: false, my_lang: "id".into(), their_lang: "ja".into(), blackhole_available: true, session_active: true }
+        OutgoingRouter {
+            mode: OutgoingMode::Voice,
+            muted: false,
+            my_lang: "id".into(),
+            their_lang: "ja".into(),
+            blackhole_available: true,
+            session_active: true,
+        }
     }
 
     #[test]
@@ -319,5 +325,4 @@ mod tests {
     fn transcript_file_name_uses_timestamp() {
         assert_eq!(transcript_file_name(1_764_115_200), "transkrip-1764115200.md");
     }
-
 }

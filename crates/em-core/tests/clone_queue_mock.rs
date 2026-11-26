@@ -20,12 +20,13 @@ async fn server(chunks: usize, delay: Duration) -> String {
             tokio::spawn(async move {
                 let mut buf = vec![0u8; 8192];
                 let _ = s.read(&mut buf).await;
-                let _ = s
-                    .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
-                    .await;
+                let _ =
+                    s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").await;
                 for _ in 0..chunks {
                     let body = id.to_le_bytes();
-                    if s.write_all(b"2\r\n").await.is_err() { return; }
+                    if s.write_all(b"2\r\n").await.is_err() {
+                        return;
+                    }
                     let _ = s.write_all(&body).await;
                     let _ = s.write_all(b"\r\n").await;
                     let _ = s.flush().await;

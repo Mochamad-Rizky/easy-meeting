@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
+use em_core::apple::helper::AppleHelper;
 use em_core::audio::chunker::Chunker;
 use em_core::audio::mixer::OutputMixer;
 use em_core::audio::pcm::f32_to_i16;
 use em_core::audio::resample::StreamResampler;
-use em_core::apple::helper::AppleHelper;
 use em_core::audio::{CHUNK_SAMPLES, HELPER_IN_HZ};
 use em_core::router::OutgoingRouter;
 use parking_lot::Mutex;

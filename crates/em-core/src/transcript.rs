@@ -41,7 +41,13 @@ mod tests {
 
     #[test]
     fn serializes_camel_case() {
-        let l = TranscriptLine { id: 1, direction: Direction::Me, original: "a".into(), translated: "b".into(), is_final: false };
+        let l = TranscriptLine {
+            id: 1,
+            direction: Direction::Me,
+            original: "a".into(),
+            translated: "b".into(),
+            is_final: false,
+        };
         let v = serde_json::to_value(&l).unwrap();
         assert_eq!(v["isFinal"], false);
         assert_eq!(v["direction"], "me");

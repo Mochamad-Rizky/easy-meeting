@@ -15,10 +15,21 @@ pub enum HelperCommand {
         max_segment_ms: u32,
     },
     /// Base64 PCM16 LE mono 16 kHz.
-    Audio { pcm: String },
+    Audio {
+        pcm: String,
+    },
     StopSpeech,
-    Translate { id: u64, text: String, source: String, target: String },
-    Speak { id: u64, text: String, lang: String },
+    Translate {
+        id: u64,
+        text: String,
+        source: String,
+        target: String,
+    },
+    Speak {
+        id: u64,
+        text: String,
+        lang: String,
+    },
     CancelSpeak,
 }
 
@@ -26,13 +37,30 @@ pub enum HelperCommand {
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum HelperEvent {
     Ready,
-    Partial { text: String },
-    Final { text: String },
-    Translation { id: u64, text: String },
+    Partial {
+        text: String,
+    },
+    Final {
+        text: String,
+    },
+    Translation {
+        id: u64,
+        text: String,
+    },
     /// Base64 PCM16 LE mono at `rate` Hz.
-    SpeechAudio { id: u64, pcm: String, rate: u32 },
-    SpeechDone { id: u64 },
-    Error { #[serde(default)] id: Option<u64>, message: String },
+    SpeechAudio {
+        id: u64,
+        pcm: String,
+        rate: u32,
+    },
+    SpeechDone {
+        id: u64,
+    },
+    Error {
+        #[serde(default)]
+        id: Option<u64>,
+        message: String,
+    },
 }
 
 /// How eagerly speech is cut into pieces to translate.
@@ -88,7 +116,10 @@ mod tests {
             j(&HelperCommand::Translate { id: 7, text: "halo".into(), source: "id".into(), target: "ja".into() }),
             r#"{"cmd":"translate","id":7,"text":"halo","source":"id","target":"ja"}"#
         );
-        assert_eq!(j(&HelperCommand::Speak { id: 3, text: "はい".into(), lang: "ja".into() }), r#"{"cmd":"speak","id":3,"text":"はい","lang":"ja"}"#);
+        assert_eq!(
+            j(&HelperCommand::Speak { id: 3, text: "はい".into(), lang: "ja".into() }),
+            r#"{"cmd":"speak","id":3,"text":"はい","lang":"ja"}"#
+        );
         assert_eq!(j(&HelperCommand::CancelSpeak), r#"{"cmd":"cancel_speak"}"#);
         assert_eq!(j(&audio_command(&[1, -2])), r#"{"cmd":"audio","pcm":"AQD+/w=="}"#);
     }
@@ -105,10 +136,16 @@ mod tests {
         assert_eq!(p(r#"{"event":"ready"}"#), HelperEvent::Ready);
         assert_eq!(p(r#"{"event":"final","text":"Baik"}"#), HelperEvent::Final { text: "Baik".into() });
         assert_eq!(p(r#"{"event":"partial","text":"Ba"}"#), HelperEvent::Partial { text: "Ba".into() });
-        assert_eq!(p(r#"{"event":"translation","id":7,"text":"はい"}"#), HelperEvent::Translation { id: 7, text: "はい".into() });
+        assert_eq!(
+            p(r#"{"event":"translation","id":7,"text":"はい"}"#),
+            HelperEvent::Translation { id: 7, text: "はい".into() }
+        );
         assert_eq!(p(r#"{"event":"speech_done","id":3}"#), HelperEvent::SpeechDone { id: 3 });
         assert_eq!(p(r#"{"event":"error","message":"x"}"#), HelperEvent::Error { id: None, message: "x".into() });
-        assert_eq!(p(r#"{"event":"error","id":2,"message":"x"}"#), HelperEvent::Error { id: Some(2), message: "x".into() });
+        assert_eq!(
+            p(r#"{"event":"error","id":2,"message":"x"}"#),
+            HelperEvent::Error { id: Some(2), message: "x".into() }
+        );
         match p(r#"{"event":"speech_audio","id":3,"pcm":"AQD+/w==","rate":22050}"#) {
             HelperEvent::SpeechAudio { id, pcm, rate } => {
                 assert_eq!((id, rate), (3, 22050));

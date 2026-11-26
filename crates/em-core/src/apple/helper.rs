@@ -19,8 +19,14 @@ pub enum SpeechEvent {
     Partial(String),
     Final(String),
     /// System-voice PCM16 mono at `rate` Hz for `speak` request `id`.
-    Audio { id: u64, samples: Vec<i16>, rate: u32 },
-    SpeechDone { id: u64 },
+    Audio {
+        id: u64,
+        samples: Vec<i16>,
+        rate: u32,
+    },
+    SpeechDone {
+        id: u64,
+    },
     Error(String),
     /// The helper process ended.
     Exited,
@@ -84,15 +90,13 @@ impl AppleHelper {
                         Some(SpeechEvent::Audio { id, samples: decode_pcm(&pcm), rate })
                     }
                     HelperEvent::SpeechDone { id } => Some(SpeechEvent::SpeechDone { id }),
-                    HelperEvent::Error { id: Some(id), message } => {
-                        match p.lock().remove(&id) {
-                            Some(s) => {
-                                let _ = s.send(Err(message));
-                                None
-                            }
-                            None => Some(SpeechEvent::Error(message)),
+                    HelperEvent::Error { id: Some(id), message } => match p.lock().remove(&id) {
+                        Some(s) => {
+                            let _ = s.send(Err(message));
+                            None
                         }
-                    }
+                        None => Some(SpeechEvent::Error(message)),
+                    },
                     HelperEvent::Error { id: None, message } => Some(SpeechEvent::Error(message)),
                 };
                 if let Some(e) = out {

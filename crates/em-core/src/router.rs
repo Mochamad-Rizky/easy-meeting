@@ -80,7 +80,14 @@ mod tests {
     use OutgoingMode::*;
 
     fn r(mode: OutgoingMode, muted: bool, my: &str, their: &str, bh: bool) -> OutgoingRouter {
-        OutgoingRouter { mode, muted, my_lang: my.into(), their_lang: their.into(), blackhole_available: bh, session_active: true }
+        OutgoingRouter {
+            mode,
+            muted,
+            my_lang: my.into(),
+            their_lang: their.into(),
+            blackhole_available: bh,
+            session_active: true,
+        }
     }
     fn rt(o: bool, g: bool, t: bool) -> Routing {
         Routing { mic_to_output: o, mic_to_translator: g, translation_to_output: t }

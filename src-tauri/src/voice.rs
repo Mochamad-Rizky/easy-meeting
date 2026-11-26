@@ -43,7 +43,9 @@ pub enum VoiceEngineState {
     /// Model loaded but no voice recorded yet.
     NeedsVoice,
     Ready,
-    Failed { reason: String },
+    Failed {
+        reason: String,
+    },
 }
 
 /// Clone audio is used only when the user chose it and the engine can speak.
@@ -132,7 +134,12 @@ pub struct VoiceSummary {
 
 impl VoiceRuntime {
     pub fn summary(&self) -> VoiceSummary {
-        VoiceSummary { source: self.source, engine: self.engine.clone(), enrolled: self.enrolled, recording: self.recording }
+        VoiceSummary {
+            source: self.source,
+            engine: self.engine.clone(),
+            enrolled: self.enrolled,
+            recording: self.recording,
+        }
     }
 
     pub fn engine_ready(&self) -> bool {
@@ -180,11 +187,7 @@ pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> Result<(), 
         .env("EM_VOICE_TOKEN", &token)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(
-            std::fs::File::create(dir.join("sidecar.log"))
-                .map(Stdio::from)
-                .unwrap_or_else(|_| Stdio::null()),
-        );
+        .stderr(std::fs::File::create(dir.join("sidecar.log")).map(Stdio::from).unwrap_or_else(|_| Stdio::null()));
     if wav.is_file() && txt.is_file() {
         cmd.arg("--voice-wav").arg(&wav).arg("--ref-text-file").arg(&txt);
     }
@@ -228,7 +231,12 @@ pub fn save_reference(dir: &Path, mono: &[f32], src_hz: u32, script: &str) -> an
     let seconds = out.len() as f32 / REFERENCE_HZ as f32;
     validate_sample(seconds).map_err(anyhow::Error::msg)?;
     let (wav, txt) = reference_paths(dir);
-    let spec = hound::WavSpec { channels: 1, sample_rate: REFERENCE_HZ, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: REFERENCE_HZ,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
     let mut w = hound::WavWriter::create(&wav, spec)?;
     for s in em_core::audio::pcm::f32_to_i16(&out) {
         w.write_sample(s)?;

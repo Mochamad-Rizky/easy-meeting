@@ -101,9 +101,17 @@ async fn real_helper_dictation_translation_and_voice() {
     let exe = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apple-helper/.build/release/EasyMeetingApple"));
     let wav = std::env::temp_dir().join(format!("em-id-{}.wav", std::process::id()));
     let ok = std::process::Command::new("say")
-        .args(["-v", "Damayanti", "-o", wav.to_str().unwrap(), "--data-format=LEI16@16000",
-               "Saya akan mengirimkan dokumennya besok pagi."])
-        .status().unwrap().success();
+        .args([
+            "-v",
+            "Damayanti",
+            "-o",
+            wav.to_str().unwrap(),
+            "--data-format=LEI16@16000",
+            "Saya akan mengirimkan dokumennya besok pagi.",
+        ])
+        .status()
+        .unwrap()
+        .success();
     assert!(ok);
     let bytes = std::fs::read(&wav).unwrap();
     // skip the 4 KB WAV header region generously; find "data" chunk

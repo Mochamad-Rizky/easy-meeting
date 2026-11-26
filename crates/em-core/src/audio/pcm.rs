@@ -6,18 +6,12 @@ pub fn downmix_to_mono(interleaved: &[f32], channels: u16) -> Vec<f32> {
     if ch == 1 {
         return interleaved.to_vec();
     }
-    interleaved
-        .chunks_exact(ch)
-        .map(|frame| frame.iter().sum::<f32>() / ch as f32)
-        .collect()
+    interleaved.chunks_exact(ch).map(|frame| frame.iter().sum::<f32>() / ch as f32).collect()
 }
 
 /// Convert float samples to 16-bit PCM, clamping to [-1, 1].
 pub fn f32_to_i16(samples: &[f32]) -> Vec<i16> {
-    samples
-        .iter()
-        .map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
-        .collect()
+    samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect()
 }
 
 /// Convert 16-bit PCM to float samples.
