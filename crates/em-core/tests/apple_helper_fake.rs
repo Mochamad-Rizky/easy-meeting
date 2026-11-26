@@ -1,0 +1,94 @@
+//! AppleHelper against a fake helper (python3) that speaks the same protocol.
+use std::path::PathBuf;
+use std::time::Duration;
+
+use em_core::apple::helper::{AppleHelper, SpeechEvent};
+
+const FAKE: &str = r#"
+import json, sys
+def out(o): print(json.dumps(o), flush=True)
+out({"event": "ready"})
+audio = 0
+for line in sys.stdin:
+    c = json.loads(line)
+    if c["cmd"] == "translate":
+        if c["text"] == "boom": out({"event": "error", "id": c["id"], "message": "nope"})
+        else: out({"event": "translation", "id": c["id"], "text": "T:" + c["text"] + ":" + c["target"]})
+    elif c["cmd"] == "audio":
+        audio += 1
+        if audio == 1: out({"event": "partial", "text": "ha"})
+        if audio == 3: out({"event": "final", "text": "halo semua"})
+    elif c["cmd"] == "speak":
+        out({"event": "speech_audio", "id": c["id"], "pcm": "AQD+/w==", "rate": 22050})
+        out({"event": "speech_done", "id": c["id"]})
+    elif c["cmd"] == "start_speech":
+        out({"event": "partial", "text": "locale=" + c["locale"]})
+"#;
+
+fn fake() -> (PathBuf, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("em-fake-helper-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("fake.py");
+    std::fs::write(&script, FAKE).unwrap();
+    (PathBuf::from("/usr/bin/python3"), script)
+}
+
+async fn next(rx: &mut tokio::sync::mpsc::UnboundedReceiver<SpeechEvent>) -> SpeechEvent {
+    tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("timeout").expect("closed")
+}
+
+#[tokio::test]
+async fn translate_matches_replies_by_id() {
+    let (py, script) = fake();
+    let (h, _rx) = AppleHelper::spawn(&py, &[script.to_str().unwrap()]).unwrap();
+    let (a, b) = tokio::join!(h.translate("satu", "id", "ja"), h.translate("dua", "id", "en"));
+    assert_eq!(a.unwrap(), "T:satu:ja");
+    assert_eq!(b.unwrap(), "T:dua:en");
+    assert!(h.translate("boom", "id", "ja").await.unwrap_err().to_string().contains("nope"));
+}
+
+#[tokio::test]
+async fn speech_events_flow_from_audio() {
+    let (py, script) = fake();
+    let (h, mut rx) = AppleHelper::spawn(&py, &[script.to_str().unwrap()]).unwrap();
+    h.start_speech("id-ID");
+    assert_eq!(next(&mut rx).await, SpeechEvent::Partial("locale=id-ID".into()));
+    for _ in 0..3 {
+        h.send_audio(&[0i16; 1600]);
+    }
+    assert_eq!(next(&mut rx).await, SpeechEvent::Partial("ha".into()));
+    assert_eq!(next(&mut rx).await, SpeechEvent::Final("halo semua".into()));
+}
+
+#[tokio::test]
+async fn speak_streams_audio_then_done() {
+    let (py, script) = fake();
+    let (h, mut rx) = AppleHelper::spawn(&py, &[script.to_str().unwrap()]).unwrap();
+    let id = h.speak("はい", "ja");
+    assert_eq!(next(&mut rx).await, SpeechEvent::Audio { id, samples: vec![1, -2], rate: 22050 });
+    assert_eq!(next(&mut rx).await, SpeechEvent::SpeechDone { id });
+}
+
+#[tokio::test]
+async fn exit_fails_pending_and_reports() {
+    let (h, mut rx) = AppleHelper::spawn(&PathBuf::from("/bin/sh"), &["-c", "exit 0"]).unwrap();
+    assert!(h.translate("x", "id", "ja").await.is_err());
+    assert_eq!(next(&mut rx).await, SpeechEvent::Exited);
+}
+
+#[tokio::test]
+async fn missing_binary_is_an_error() {
+    assert!(AppleHelper::spawn(&PathBuf::from("/nonexistent/helper"), &[]).is_err());
+}
+
+/// Real Swift helper: `cargo test -p em-core --test apple_helper_fake -- --ignored`
+/// (build it first: `swift build -c release --package-path apple-helper`).
+#[tokio::test]
+#[ignore]
+async fn real_helper_translates_id_to_ja() {
+    let exe = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apple-helper/.build/release/EasyMeetingApple"));
+    let (h, _rx) = AppleHelper::spawn(&exe, &[]).unwrap();
+    let ja = h.translate("Saya akan mengirimkan dokumennya besok pagi.", "id", "ja").await.unwrap();
+    println!("ja: {ja}");
+    assert!(ja.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c)), "not Japanese: {ja}");
+}
