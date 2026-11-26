@@ -1,0 +1,36 @@
+name: Bug report
+description: Something does not work as expected
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start a session with Indonesian → Japanese
+        2. Switch mode to Voice
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: meeting
+    attributes:
+      label: Meeting app
+      options: [Zoom, Google Meet (Chrome), Google Meet (Safari), Microsoft Teams, Other, Not related]
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic info
+      description: Settings → Advanced → "Copy diagnostic info", then paste here. It contains no speech text or API keys.
+      render: text
+    validations:
+      required: true

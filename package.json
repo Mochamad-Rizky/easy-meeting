@@ -2,6 +2,8 @@
   "name": "easy-meeting",
   "private": true,
   "version": "0.1.0",
+  "description": "Local-first macOS app for cross-language meetings: translated speech in your own voice and live subtitles.",
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "npm run helper && vite",

@@ -1,0 +1,25 @@
+name: Language or provider support
+description: Request or report quality of a language or an AI provider
+labels: ["support-request"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Type
+      options: [New language, Translation quality, New provider, Provider problem]
+    validations:
+      required: true
+  - type: input
+    id: subject
+    attributes:
+      label: Language code or provider name
+      placeholder: ko / ElevenLabs
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: For quality reports, include the original sentence, the translation you got, and a better translation if you know one.
+    validations:
+      required: true
