@@ -77,3 +77,35 @@ export const stopVoiceRecording = (script: string) => invoke<number>("stop_voice
 export const testVoice = (text: string, lang: Lang) => invoke<void>("test_voice", { text, lang });
 export const setPace = (pace: Pace) => invoke<AppStatus>("set_pace", { pace });
 export const PACE_LABEL: Record<Pace, string> = { live: "Langsung", sentence: "Per kalimat" };
+
+export interface OverlaySettings {
+  textSize: "s" | "m" | "l" | "xl";
+  opacity: number;
+  lines: number;
+  showOriginal: boolean;
+  showLatency: boolean;
+  hideFromScreenShare: boolean;
+  clickThrough: boolean;
+  showOnSessionStart: boolean;
+}
+
+export interface Settings {
+  version: number;
+  myLang: Lang;
+  theirLang: Lang;
+  secondaryLang: Lang;
+  mode: OutgoingMode;
+  pace: Pace;
+  voiceSource: VoiceSource;
+  passthroughWhenIdle: boolean;
+  uiLanguage: "auto" | "id" | "en";
+  overlay: OverlaySettings;
+  hotkeys: Record<string, string>;
+  cloneConsentAt: string | null;
+  onboardingDone: boolean;
+}
+
+export const getSettings = () => invoke<Settings>("get_settings");
+export const updateSettings = (settings: Settings) => invoke<Settings>("update_settings", { settings });
+export const onSettings = (cb: (s: Settings) => void): Promise<UnlistenFn> =>
+  listen<Settings>("settings", (e) => cb(e.payload));

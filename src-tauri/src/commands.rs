@@ -2,6 +2,7 @@
 
 use em_core::apple::protocol::Pace;
 use em_core::router::{OutgoingMode, OutgoingRouter};
+use em_core::settings::Settings;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -87,6 +88,10 @@ pub async fn start_session(
         r.their_lang = cfg.their_lang.clone();
         r.session_active = true;
     }
+    state.update_settings(|s| {
+        s.my_lang = cfg.my_lang.clone();
+        s.their_lang = cfg.their_lang.clone();
+    });
     {
         let mut rt = state.runtime.lock();
         rt.session = SessionState::Connecting;
@@ -132,6 +137,7 @@ pub fn set_mode(app: AppHandle, state: State<'_, AppState>, mode: OutgoingMode) 
     if state.router.lock().set_mode(mode) {
         state.cancel_translation();
     }
+    state.update_settings(|s| s.mode = mode);
     publish(&app, &state)
 }
 
@@ -154,7 +160,8 @@ pub fn toggle_my_lang(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
     let cancel = {
         let mut r = state.router.lock();
         let was = r.decide().translation_to_output;
-        r.my_lang = if r.my_lang == "id" { "en".into() } else { "id".into() };
+        let s = state.settings.lock();
+        r.my_lang = next_my_lang(&r.my_lang, &s.my_lang, &s.secondary_lang);
         was && !r.decide().translation_to_output
     };
     if cancel {
@@ -172,6 +179,7 @@ pub fn toggle_my_lang(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
 #[tauri::command]
 pub fn set_pace(app: AppHandle, state: State<'_, AppState>, pace: Pace) -> AppStatus {
     *state.pace.lock() = pace;
+    state.update_settings(|s| s.pace = pace);
     let lang = state.router.lock().my_lang.clone();
     if let Some(h) = state.helper.lock().as_ref() {
         h.start_speech(speech_locale(&lang), pace);
@@ -188,6 +196,7 @@ pub fn start_voice_engine(app: AppHandle, state: State<'_, AppState>) -> Result<
 #[tauri::command]
 pub fn set_voice_source(app: AppHandle, state: State<'_, AppState>, source: VoiceSource) -> Result<AppStatus, String> {
     state.voice.lock().source = source;
+    state.update_settings(|s| s.voice_source = source);
     if source == VoiceSource::Clone {
         voice::start_engine(&app, &state.voice)?;
     }
@@ -277,6 +286,26 @@ pub async fn test_voice(state: State<'_, AppState>, text: String, lang: String) 
     Ok(())
 }
 
+/// The quick toggle flips between the primary and the secondary language.
+pub fn next_my_lang(current: &str, primary: &str, secondary: &str) -> String {
+    if current == primary { secondary } else { primary }.to_string()
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Settings {
+    state.settings.lock().clone()
+}
+
+/// Replace the user settings (from the Settings screen) and apply what is live.
+#[tauri::command]
+pub fn update_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> Settings {
+    let saved = state.update_settings(|s| *s = settings);
+    state.router.lock().passthrough_when_idle = saved.passthrough_when_idle;
+    let _ = app.emit("settings", &saved);
+    publish(&app, &state);
+    saved
+}
+
 pub fn transcript_file_name(unix_secs: u64) -> String {
     format!("transkrip-{unix_secs}.md")
 }
@@ -301,6 +330,7 @@ mod tests {
 
     fn router() -> OutgoingRouter {
         OutgoingRouter {
+            passthrough_when_idle: true,
             mode: OutgoingMode::Voice,
             muted: false,
             my_lang: "id".into(),
@@ -319,6 +349,14 @@ mod tests {
         assert!(json.contains("\"source\":\"system\""));
         assert!(!json.contains("apiKey"));
         assert!(json.contains("\"pace\":\"live\""));
+    }
+
+    #[test]
+    fn my_lang_toggle_uses_secondary() {
+        assert_eq!(next_my_lang("id", "id", "en"), "en");
+        assert_eq!(next_my_lang("en", "id", "en"), "id");
+        assert_eq!(next_my_lang("ja", "id", "ja"), "id");
+        assert_eq!(next_my_lang("ko", "id", "en"), "id", "unknown current falls back to primary");
     }
 
     #[test]

@@ -40,9 +40,15 @@ fn init_logging(app: &tauri::App) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(shortcuts::plugin())
-        .manage(AppState::new())
         .setup(|app| {
             init_logging(app);
+            let settings_path = app.path().app_data_dir().ok().map(|d| d.join(em_core::settings::FILE_NAME));
+            let (settings, outcome) = match &settings_path {
+                Some(p) => em_core::settings::load(p),
+                None => (Default::default(), em_core::settings::LoadOutcome::Missing),
+            };
+            tracing::info!("settings: {outcome:?}");
+            app.manage(AppState::new(settings, settings_path));
             position_overlay(app);
             let state = app.state::<AppState>();
             state.apply_probe(&audio_io::probe());
@@ -75,6 +81,8 @@ pub fn run() {
             commands::cancel_voice_recording,
             commands::stop_voice_recording,
             commands::test_voice,
+            commands::get_settings,
+            commands::update_settings,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Easy Meeting")

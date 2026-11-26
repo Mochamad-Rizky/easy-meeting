@@ -27,6 +27,8 @@ pub struct OutgoingRouter {
     /// False while no translation session runs: the mic is then passed straight
     /// through so a meeting using the virtual mic never goes silent.
     pub session_active: bool,
+    /// User setting: forward the mic while idle (FR-OUT-8). Default on.
+    pub passthrough_when_idle: bool,
 }
 
 impl OutgoingRouter {
@@ -36,7 +38,7 @@ impl OutgoingRouter {
             return r(false, false, false);
         }
         if !self.session_active {
-            return r(self.blackhole_available, false, false);
+            return r(self.blackhole_available && self.passthrough_when_idle, false, false);
         }
         match self.effective_mode() {
             OutgoingMode::Off => r(true, false, false),
@@ -87,6 +89,7 @@ mod tests {
             their_lang: their.into(),
             blackhole_available: bh,
             session_active: true,
+            passthrough_when_idle: true,
         }
     }
     fn rt(o: bool, g: bool, t: bool) -> Routing {
@@ -125,6 +128,16 @@ mod tests {
         x.blackhole_available = true;
         x.muted = true;
         assert_eq!(x.decide(), rt(false, false, false));
+    }
+
+    #[test]
+    fn idle_passthrough_can_be_turned_off() {
+        let mut x = r(Voice, false, "id", "ja", true);
+        x.session_active = false;
+        x.passthrough_when_idle = false;
+        assert_eq!(x.decide(), rt(false, false, false));
+        x.session_active = true;
+        assert_eq!(x.decide(), rt(false, true, true), "setting only affects idle");
     }
 
     #[test]

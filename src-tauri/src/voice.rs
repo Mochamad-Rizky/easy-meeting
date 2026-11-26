@@ -6,7 +6,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 
 use em_core::voice::client::CloneClient;
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use crate::commands::publish;
@@ -17,15 +17,7 @@ pub const MAX_SAMPLE_SECS: f32 = 30.0;
 /// Sample rate the reference recording is stored at (model native rate).
 pub const REFERENCE_HZ: u32 = 24_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum VoiceSource {
-    /// macOS system voice (AVSpeechSynthesizer via the Apple helper).
-    #[default]
-    System,
-    /// The user's cloned voice (Qwen3-TTS sidecar).
-    Clone,
-}
+pub use em_core::voice::VoiceSource;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioSource {
@@ -133,6 +125,10 @@ pub struct VoiceSummary {
 }
 
 impl VoiceRuntime {
+    pub fn with_source(source: VoiceSource) -> Self {
+        Self { source, ..Default::default() }
+    }
+
     pub fn summary(&self) -> VoiceSummary {
         VoiceSummary {
             source: self.source,

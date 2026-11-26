@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use em_core::apple::helper::AppleHelper;
-use em_core::router::{OutgoingMode, OutgoingRouter};
+use em_core::router::OutgoingRouter;
+use em_core::settings::Settings;
 use parking_lot::Mutex;
 use serde::Serialize;
 
@@ -49,35 +50,51 @@ pub struct AppState {
     pub clone_queue: Mutex<Option<em_core::voice::queue::CloneQueue>>,
     /// Phrase-by-phrase (live) or whole sentences.
     pub pace: Mutex<em_core::apple::protocol::Pace>,
-}
-
-impl Default for AppState {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// Persisted user settings and where they live (None in tests: never written).
+    pub settings: Mutex<Settings>,
+    settings_path: Option<std::path::PathBuf>,
 }
 
 impl AppState {
-    pub fn new() -> Self {
+    pub fn new(settings: Settings, settings_path: Option<std::path::PathBuf>) -> Self {
         Self {
             runtime: Mutex::new(RuntimeStatus::default()),
             router: Arc::new(Mutex::new(OutgoingRouter {
-                mode: OutgoingMode::Voice,
+                mode: settings.mode,
                 muted: false,
-                my_lang: "id".into(),
-                their_lang: "ja".into(),
+                my_lang: settings.my_lang.clone(),
+                their_lang: settings.their_lang.clone(),
                 blackhole_available: false,
                 session_active: false,
+                passthrough_when_idle: settings.passthrough_when_idle,
             })),
             session: tokio::sync::Mutex::new(None),
             engine: Mutex::new(None),
             helper: Mutex::new(None),
             cancel_epoch: AtomicU64::new(0),
             system_speech: Mutex::new(HashSet::new()),
-            voice: Mutex::new(crate::voice::VoiceRuntime::default()),
+            voice: Mutex::new(crate::voice::VoiceRuntime::with_source(settings.voice_source)),
             clone_queue: Mutex::new(None),
-            pace: Mutex::new(em_core::apple::protocol::Pace::default()),
+            pace: Mutex::new(settings.pace),
+            settings: Mutex::new(settings),
+            settings_path,
         }
+    }
+
+    /// Change settings and write them to disk (best effort; failures are logged).
+    pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Settings {
+        let snapshot = {
+            let mut s = self.settings.lock();
+            f(&mut s);
+            *s = s.clone().normalize();
+            s.clone()
+        };
+        if let Some(path) = &self.settings_path {
+            if let Err(e) = em_core::settings::save(path, &snapshot) {
+                tracing::warn!("saving settings failed: {e}");
+            }
+        }
+        snapshot
     }
 
     /// Refresh device facts shown in the UI and used by the router.
@@ -131,11 +148,38 @@ mod tests {
 
     #[test]
     fn cancel_bumps_epoch_and_clears_system_speech() {
-        let s = AppState::new();
+        let s = AppState::new(Settings::default(), None);
         s.system_speech.lock().insert(5);
         let before = s.cancel_epoch.load(Ordering::SeqCst);
         s.cancel_translation();
         assert_eq!(s.cancel_epoch.load(Ordering::SeqCst), before + 1);
         assert!(s.system_speech.lock().is_empty());
+    }
+
+    #[test]
+    fn starts_from_saved_settings() {
+        let saved = Settings {
+            their_lang: "en".into(),
+            mode: em_core::router::OutgoingMode::Text,
+            pace: em_core::apple::protocol::Pace::Sentence,
+            voice_source: crate::voice::VoiceSource::Clone,
+            passthrough_when_idle: false,
+            ..Default::default()
+        };
+        let s = AppState::new(saved, None);
+        let r = s.router.lock();
+        assert_eq!(r.their_lang, "en");
+        assert_eq!(r.mode, em_core::router::OutgoingMode::Text);
+        assert!(!r.passthrough_when_idle);
+        assert_eq!(*s.pace.lock(), em_core::apple::protocol::Pace::Sentence);
+        assert_eq!(s.voice.lock().source, crate::voice::VoiceSource::Clone);
+    }
+
+    #[test]
+    fn update_settings_normalizes() {
+        let s = AppState::new(Settings::default(), None);
+        let out = s.update_settings(|x| x.overlay.lines = 9);
+        assert_eq!(out.overlay.lines, 5);
+        assert_eq!(s.settings.lock().overlay.lines, 5);
     }
 }
