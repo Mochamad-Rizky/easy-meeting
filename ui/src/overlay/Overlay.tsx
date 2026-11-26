@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { EyeOff } from "lucide-react";
 import { I18nProvider, resolveLocale, useI18n } from "../i18n";
-import { onNotice, setOverlayVisible, type AppStatus, type Notice, type Settings, type TranscriptLine } from "../lib/api";
+import { onNotice, setOverlayVisible, setTalking, type AppStatus, type Notice, type Settings, type TranscriptLine } from "../lib/api";
 import { formatDecimal } from "../lib/format";
 import { whatTheyHear } from "../lib/hear";
 import { useSettings } from "../lib/useSettings";
@@ -69,6 +69,16 @@ export function OverlayView({ status, settings, lines, notice }: { status: AppSt
           lines.map((l, i) => <OverlayLine key={`${l.direction}-${l.id}`} line={l} old={i < lines.length - 1 && lines.length > 1} showOriginal={o.showOriginal} />)
         )}
       </div>
+      {live && status.talkMode === "pushToTalk" && (
+        <button
+          type="button"
+          className={`ov-talk${status.talking ? " on" : ""}`}
+          aria-pressed={status.talking}
+          onClick={() => setTalking(!status.talking)}
+        >
+          {status.talking ? t("overlay.doneTalking") : t("overlay.talk")}
+        </button>
+      )}
       <div className="ov-foot">
         <span className={`ov-dot ${DOT[status.session.state]}`} aria-hidden />
         <span>{t(`sessionState.${status.session.state}`)}</span>
@@ -127,6 +137,8 @@ function noticeLabel(n: Notice, t: ReturnType<typeof useI18n>["t"]): string {
       return n.value === "on" ? t("overlay.notice.clickThroughOn") : t("overlay.notice.clickThroughOff");
     case "private":
       return n.value === "on" ? t("overlay.notice.privateOn") : t("overlay.notice.privateOff");
+    case "talk":
+      return n.value === "on" ? t("overlay.notice.talkOn") : t("overlay.notice.talkOff");
     case "session":
       return n.value === "on" ? t("overlay.notice.sessionOn") : n.value === "off" ? t("overlay.notice.sessionOff") : t("overlay.notice.sessionFailed");
   }

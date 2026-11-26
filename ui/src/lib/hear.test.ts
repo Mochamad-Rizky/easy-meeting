@@ -3,6 +3,7 @@ import { whatTheyHear } from "./hear";
 import type { AppStatus } from "./api";
 
 const base: AppStatus = {
+  seq: 1,
   blackholeFound: true,
   inputDevice: "MacBook Pro Microphone",
   speakerWarning: false,
@@ -10,6 +11,8 @@ const base: AppStatus = {
   mode: "voice",
   chosenMode: "voice",
   muted: false,
+  talkMode: "auto",
+  talking: false,
   myLang: "id",
   theirLang: "ja",
   lastError: null,

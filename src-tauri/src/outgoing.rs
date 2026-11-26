@@ -443,15 +443,6 @@ impl OutgoingSession {
             let mut them_id = next_line_id();
             let mut them_at: Option<u64> = None;
             let mut resamplers: HashMap<u32, StreamResampler> = HashMap::new();
-            {
-                let mut rt = state.runtime.lock();
-                rt.session = SessionState::Live;
-                rt.session_started_ms = Some(now_ms());
-                drop(rt);
-                state.latency.lock().clear();
-                *state.providers.usage.lock() = Default::default();
-            }
-            publish(&app, &state);
             loop {
                 tokio::select! {
                     _ = &mut stop_rx => break,

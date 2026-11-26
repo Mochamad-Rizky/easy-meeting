@@ -44,6 +44,10 @@ pub enum HelperCommand {
     StopSpeech {
         stream: Stream,
     },
+    /// Finalize what was said so far now (push-to-talk released).
+    FlushSpeech {
+        stream: Stream,
+    },
     /// Tap what these apps play (bundle-id prefix or exact pid) into the `them` stream.
     StartTap {
         bundle_ids: Vec<String>,
@@ -183,6 +187,7 @@ mod tests {
             r#"{"cmd":"start_tap","bundle_ids":["us.zoom.xos"],"pids":[]}"#
         );
         assert_eq!(j(&HelperCommand::StopTap), r#"{"cmd":"stop_tap"}"#);
+        assert_eq!(j(&HelperCommand::FlushSpeech { stream: Stream::Me }), r#"{"cmd":"flush_speech","stream":"me"}"#);
         assert_eq!(j(&HelperCommand::ListAudioApps), r#"{"cmd":"list_audio_apps"}"#);
         assert_eq!(
             j(&HelperCommand::Translate { id: 7, text: "halo".into(), source: "id".into(), target: "ja".into() }),

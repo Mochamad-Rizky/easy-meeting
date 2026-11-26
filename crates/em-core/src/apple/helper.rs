@@ -158,6 +158,11 @@ impl AppleHelper {
         self.send(&HelperCommand::StopSpeech { stream: Stream::Me });
     }
 
+    /// Finalize the user's speech right now (end of push-to-talk).
+    pub fn flush_speech(&self) {
+        self.send(&HelperCommand::FlushSpeech { stream: Stream::Me });
+    }
+
     /// Dictation of participants' speech, fed by the process tap.
     pub fn start_them_speech(&self, locale: &str, pace: Pace) {
         self.send(&start_speech(Stream::Them, locale, pace));

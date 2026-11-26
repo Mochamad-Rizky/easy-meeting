@@ -5,6 +5,7 @@ import { I18nProvider } from "../i18n";
 import type { AppStatus, Settings, TranscriptLine } from "../lib/api";
 
 const status: AppStatus = {
+  seq: 1,
   blackholeFound: true,
   inputDevice: "Mic",
   speakerWarning: false,
@@ -12,6 +13,8 @@ const status: AppStatus = {
   mode: "voice",
   chosenMode: "voice",
   muted: false,
+  talkMode: "auto",
+  talking: false,
   myLang: "id",
   theirLang: "ja",
   lastError: null,
@@ -65,6 +68,12 @@ describe("OverlayView", () => {
     expect(render(status, [line({ status: "partial", translated: "" })])).toContain('ov-line partial');
     expect(render(status, [line({ status: "translating", translated: "" })])).toContain("ov-pending");
     expect(render({ ...status, muted: true }, [])).toContain("BISU");
+  });
+
+  it("push to talk shows a talk button during a session", () => {
+    expect(render({ ...status, talkMode: "pushToTalk" }, [])).toContain("Klik untuk bicara");
+    expect(render({ ...status, talkMode: "pushToTalk", talking: true }, [])).toMatch(/ov-talk on[^>]*>Selesai</);
+    expect(render(status, [])).not.toContain("ov-talk");
   });
 
   it("shows latency only when enabled", () => {

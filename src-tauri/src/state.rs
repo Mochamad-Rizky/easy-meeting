@@ -51,6 +51,8 @@ pub struct AppState {
     pub engine: Mutex<Option<crate::engine::AudioEngine>>,
     /// Apple helper of the running session.
     pub helper: Mutex<Option<Arc<AppleHelper>>>,
+    /// Sequence number of status snapshots sent to the UI.
+    pub status_seq: AtomicU64,
     /// Bumped on cancel: translations started before it are never spoken.
     pub cancel_epoch: AtomicU64,
     /// System-voice requests whose audio may still play.
@@ -90,11 +92,14 @@ impl AppState {
                 blackhole_available: false,
                 session_active: false,
                 passthrough_when_idle: settings.passthrough_when_idle,
+                talk_mode: settings.talk_mode,
+                talking: false,
             })),
             session: tokio::sync::Mutex::new(None),
             engine: Mutex::new(None),
             helper: Mutex::new(None),
             cancel_epoch: AtomicU64::new(0),
+            status_seq: AtomicU64::new(0),
             system_speech: Mutex::new(HashSet::new()),
             voice: Mutex::new(crate::voice::VoiceRuntime::with_source(settings.voice_source)),
             clone_queue: Mutex::new(None),

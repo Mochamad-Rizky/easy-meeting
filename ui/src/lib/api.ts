@@ -66,6 +66,8 @@ export interface VoiceSummary {
 }
 
 export interface AppStatus {
+  /** Snapshot order; older snapshots are ignored. */
+  seq: number;
   blackholeFound: boolean;
   inputDevice: string | null;
   speakerWarning: boolean;
@@ -75,6 +77,9 @@ export interface AppStatus {
   /** Mode the user selected (shown in the control). */
   chosenMode: OutgoingMode;
   muted: boolean;
+  talkMode: TalkMode;
+  /** Push-to-talk is pressed. */
+  talking: boolean;
   myLang: Lang;
   theirLang: Lang;
   lastError: AppError | null;
@@ -184,7 +189,7 @@ export interface TranscriptLine {
 }
 
 export interface Notice {
-  kind: "mode" | "mute" | "cancel" | "lang" | "clickThrough" | "private" | "session";
+  kind: "mode" | "mute" | "cancel" | "lang" | "clickThrough" | "private" | "session" | "talk";
   value: string;
 }
 
@@ -205,6 +210,9 @@ export const setMuted = (muted: boolean) => invoke<AppStatus>("set_muted", { mut
 export const cancelPlayback = () => invoke<AppStatus>("cancel_playback");
 export const toggleMyLang = () => invoke<AppStatus>("toggle_my_lang");
 export const setPace = (pace: Pace) => invoke<AppStatus>("set_pace", { pace });
+export type TalkMode = "auto" | "pushToTalk";
+export const setTalkMode = (mode: TalkMode) => invoke<AppStatus>("set_talk_mode", { mode });
+export const setTalking = (talking: boolean) => invoke<AppStatus>("set_talking", { talking });
 export const quitApp = () => invoke<void>("quit_app");
 export const refreshDevices = () => invoke<AppStatus>("refresh_devices");
 export const requestMic = () => invoke<AppStatus>("request_mic");
@@ -262,6 +270,7 @@ export interface Settings {
   pace: Pace;
   voiceSource: VoiceSource;
   passthroughWhenIdle: boolean;
+  talkMode: TalkMode;
   /** Hear translated speech on your own output too, 0–1 (0 = off). */
   monitorVolume: number;
   uiLanguage: "auto" | "id" | "en";

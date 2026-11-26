@@ -30,6 +30,8 @@ pub struct Settings {
     pub passthrough_when_idle: bool,
     /// Hear translated speech on your own output device too, 0–1 (0 = off, FR-OUT-13).
     pub monitor_volume: f32,
+    /// Always listening, or push-to-talk for noisy rooms.
+    pub talk_mode: crate::router::TalkMode,
     /// "auto", "id" or "en".
     pub ui_language: String,
     pub overlay: OverlaySettings,
@@ -87,6 +89,7 @@ pub fn default_hotkeys() -> BTreeMap<String, String> {
         ("toggleClickThrough", "Control+Alt+O"),
         ("toggleSession", "Control+Alt+S"),
         ("togglePrivate", "Control+Alt+P"),
+        ("toggleTalk", "Control+Alt+Space"),
     ]
     .into_iter()
     .map(|(a, k)| (a.to_string(), k.to_string()))
@@ -105,6 +108,7 @@ impl Default for Settings {
             voice_source: VoiceSource::System,
             passthrough_when_idle: true,
             monitor_volume: 0.0,
+            talk_mode: Default::default(),
             ui_language: "auto".into(),
             overlay: OverlaySettings::default(),
             hotkeys: default_hotkeys(),

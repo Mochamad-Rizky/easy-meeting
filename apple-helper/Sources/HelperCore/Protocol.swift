@@ -13,6 +13,8 @@ public enum Command: Equatable, Sendable {
     case startSpeech(stream: SpeechStream, locale: String, config: SegmentConfig)
     case audio(stream: SpeechStream, samples: [Int16])
     case stopSpeech(stream: SpeechStream)
+    /// Finalize everything heard so far right now (push-to-talk released), without stopping.
+    case flushSpeech(stream: SpeechStream)
     case translate(id: Int, text: String, source: String, target: String)
     case speak(id: Int, text: String, lang: String)
     case cancelSpeak
@@ -56,6 +58,7 @@ extension Command: Decodable {
                     maxSegmentMs: try c.decodeIfPresent(Int.self, forKey: .maxSegmentMs) ?? d.maxSegmentMs))
         case "audio": self = .audio(stream: stream, samples: try decodePCM16(base64: c.decode(String.self, forKey: .pcm)))
         case "stop_speech": self = .stopSpeech(stream: stream)
+        case "flush_speech": self = .flushSpeech(stream: stream)
         case "start_tap":
             self = .startTap(bundleIds: try c.decodeIfPresent([String].self, forKey: .bundleIds) ?? [],
                              pids: try c.decodeIfPresent([Int32].self, forKey: .pids) ?? [])

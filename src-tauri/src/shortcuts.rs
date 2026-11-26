@@ -23,6 +23,7 @@ pub enum Action {
     ToggleClickThrough,
     ToggleSession,
     TogglePrivate,
+    ToggleTalk,
 }
 
 /// Settings key → action. Unknown keys are ignored.
@@ -38,6 +39,7 @@ pub fn action_for(id: &str) -> Option<Action> {
         "toggleClickThrough" => Action::ToggleClickThrough,
         "toggleSession" => Action::ToggleSession,
         "togglePrivate" => Action::TogglePrivate,
+        "toggleTalk" => Action::ToggleTalk,
         _ => return None,
     })
 }
@@ -166,6 +168,14 @@ fn run_action(app: &AppHandle, action: Action) {
             commands::set_private_mode(app.clone(), state, on);
             Notice { kind: "private", value: on_off(on) }
         }
+        Action::ToggleTalk => {
+            let talking = !state.router.lock().talking;
+            if state.router.lock().talk_mode != em_core::router::TalkMode::PushToTalk {
+                commands::set_talk_mode(app.clone(), state.clone(), em_core::router::TalkMode::PushToTalk);
+            }
+            commands::set_talking(app.clone(), app.state::<AppState>(), talking);
+            Notice { kind: "talk", value: on_off(talking) }
+        }
         Action::ToggleSession => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -217,7 +227,7 @@ mod tests {
     fn defaults_are_valid_and_distinct() {
         let (ok, errors) = plan(&em_core::settings::default_hotkeys());
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(ok.len(), 10);
+        assert_eq!(ok.len(), 11);
     }
 
     #[test]

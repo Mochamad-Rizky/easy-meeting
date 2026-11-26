@@ -34,6 +34,8 @@ struct Labels {
     voice: &'static str,
     mute: &'static str,
     private: &'static str,
+    talk: &'static str,
+    stop_talking: &'static str,
     show_overlay: &'static str,
     hide_overlay: &'static str,
     open: &'static str,
@@ -52,6 +54,8 @@ const ID: Labels = Labels {
     voice: "Suara",
     mute: "Bisukan",
     private: "Mode privat",
+    talk: "Bicara",
+    stop_talking: "Selesai bicara",
     show_overlay: "Tampilkan overlay",
     hide_overlay: "Sembunyikan overlay",
     open: "Buka Easy Meeting",
@@ -70,6 +74,8 @@ const EN: Labels = Labels {
     voice: "Voice",
     mute: "Mute",
     private: "Private mode",
+    talk: "Talk",
+    stop_talking: "Done talking",
     show_overlay: "Show overlay",
     hide_overlay: "Hide overlay",
     open: "Open Easy Meeting",
@@ -133,6 +139,13 @@ fn build_menu(app: &AppHandle, st: &AppStatus, l: &Labels, overlay_visible: bool
             &MenuItem::with_id(app, "status", status, false, None::<&str>)?,
             &sep()?,
             &MenuItem::with_id(app, "session", if running { l.stop } else { l.start }, true, None::<&str>)?,
+            &MenuItem::with_id(
+                app,
+                "talk",
+                if st.talking { l.stop_talking } else { l.talk },
+                running && st.talk_mode == em_core::router::TalkMode::PushToTalk,
+                None::<&str>,
+            )?,
             &sep()?,
             &mode("mode_off", l.original, OutgoingMode::Off)?,
             &mode("mode_text", l.text, OutgoingMode::Text)?,
@@ -187,6 +200,10 @@ fn on_menu(app: &AppHandle, ev: MenuEvent) {
         "mode_off" => drop(commands::set_mode(app.clone(), state, OutgoingMode::Off)),
         "mode_text" => drop(commands::set_mode(app.clone(), state, OutgoingMode::Text)),
         "mode_voice" => drop(commands::set_mode(app.clone(), state, OutgoingMode::Voice)),
+        "talk" => {
+            let talking = !state.router.lock().talking;
+            commands::set_talking(app.clone(), state, talking);
+        }
         "mute" => {
             let muted = !state.router.lock().muted;
             commands::set_muted(app.clone(), state, muted);
@@ -226,8 +243,17 @@ pub fn refresh(app: &AppHandle, st: &AppStatus, force: bool) {
     let ui = app.state::<AppState>().settings.lock().ui_language.clone();
     let ov = overlay_visible(app);
     let key = format!(
-        "{:?}|{:?}|{}|{}|{}|{}|{}|{}|{ui}",
-        st.session, st.chosen_mode, st.muted, st.private_mode, st.blackhole_found, st.my_lang, st.their_lang, ov
+        "{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{ui}",
+        st.session,
+        st.chosen_mode,
+        st.talk_mode,
+        st.talking,
+        st.muted,
+        st.private_mode,
+        st.blackhole_found,
+        st.my_lang,
+        st.their_lang,
+        ov
     );
     {
         let mut k = ts.key.lock();

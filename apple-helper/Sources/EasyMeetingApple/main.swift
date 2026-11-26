@@ -31,6 +31,7 @@ actor Dictation {
     private let sourceFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
     private var detector = SilenceDetector(sampleRate: 16000, config: .sentence)
     private var fed: Int64 = 0
+    private var config: SegmentConfig = .sentence
 
     func start(locale: String, config: SegmentConfig) async throws {
         await stop()
@@ -66,6 +67,7 @@ actor Dictation {
         transcriber = t; analyzer = a; input = cont
         fed = 0
         detector = SilenceDetector(sampleRate: 16000, config: config)
+        self.config = config
         results = Task {
             do {
                 for try await r in t.results {
@@ -107,6 +109,18 @@ actor Dictation {
             let through = CMTime(value: max(cutAt, 1), timescale: 16000)
             Task { try? await analyzer.finalize(through: through) }
         }
+    }
+
+    /// Finalize all audio fed so far, e.g. when push-to-talk is released.
+    func flush() async {
+        guard let analyzer, fed > 0 else { return }
+        let through = CMTime(value: fed, timescale: 16000)
+        // Finalizing needs audio well past the cut point (measured: 1 s is not enough,
+        // 2 s finalizes in ~50 ms; it is processed instantly, not in real time).
+        // Never await the finalize, so the command loop never blocks.
+        await feed([Int16](repeating: 0, count: 16000 * 2))
+        detector = SilenceDetector(sampleRate: 16000, config: config)
+        Task { try? await analyzer.finalize(through: through) }
     }
 
     func stop() async {
@@ -215,6 +229,8 @@ struct Main {
                     await dictation(stream).feed(samples)
                 case .stopSpeech(let stream):
                     await dictation(stream).stop()
+                case .flushSpeech(let stream):
+                    await dictation(stream).flush()
                 case .startTap(let bundleIds, let pids):
                     // Creating a tap can wait on the System Audio Recording permission prompt;
                     // never block the command loop (the user's own dictation must keep flowing).

@@ -143,6 +143,7 @@ const HOTKEY_ORDER = [
   "cancelSpeech",
   "toggleMyLang",
   "togglePrivate",
+  "toggleTalk",
   "toggleOverlay",
   "toggleClickThrough",
 ] as const;
@@ -156,6 +157,7 @@ const DEFAULT_HOTKEYS: Record<(typeof HOTKEY_ORDER)[number], string> = {
   cancelSpeech: "Control+Alt+X",
   toggleMyLang: "Control+Alt+L",
   togglePrivate: "Control+Alt+P",
+  toggleTalk: "Control+Alt+Space",
   toggleOverlay: "Control+Alt+H",
   toggleClickThrough: "Control+Alt+O",
 };

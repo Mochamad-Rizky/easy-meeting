@@ -14,6 +14,9 @@ use crate::voice::{self, VoiceSource, VoiceSummary};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppStatus {
+    /// Increases with every snapshot; the UI ignores snapshots older than one it already has
+    /// (a command reply can arrive after a newer "status" event).
+    pub seq: u64,
     pub blackhole_found: bool,
     pub input_device: Option<String>,
     pub speaker_warning: bool,
@@ -23,6 +26,9 @@ pub struct AppStatus {
     /// What the user selected.
     pub chosen_mode: OutgoingMode,
     pub muted: bool,
+    pub talk_mode: em_core::router::TalkMode,
+    /// Push-to-talk is pressed.
+    pub talking: bool,
     pub my_lang: String,
     pub their_lang: String,
     pub last_error: Option<AppError>,
@@ -52,6 +58,7 @@ pub fn build_status(
     latency: em_core::metrics::LatencySummary,
 ) -> AppStatus {
     AppStatus {
+        seq: 0,
         blackhole_found: rt.blackhole_found,
         input_device: rt.input_device.clone(),
         speaker_warning: rt.speaker_warning,
@@ -59,6 +66,8 @@ pub fn build_status(
         mode: router.effective_mode(),
         chosen_mode: router.mode,
         muted: router.muted,
+        talk_mode: router.talk_mode,
+        talking: router.talking,
         my_lang: router.my_lang.clone(),
         their_lang: router.their_lang.clone(),
         last_error: rt.last_error.clone(),
@@ -83,7 +92,9 @@ pub fn current_status(state: &AppState) -> AppStatus {
     let ps = state.settings.lock().providers.clone();
     let usage = state.providers.usage.lock().clone();
     let latency = state.latency.lock().summary(em_core::metrics::Span::FinalToAudio);
-    build_status(&rt, &router, &voice, *state.pace.lock(), &ps, usage, latency)
+    let mut st = build_status(&rt, &router, &voice, *state.pace.lock(), &ps, usage, latency);
+    st.seq = state.status_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    st
 }
 
 /// Snapshot the status and broadcast it to every window.
@@ -150,6 +161,16 @@ pub async fn start_session(app: AppHandle, state: State<'_, AppState>, cfg: Sess
         Ok(sess) => {
             tracing::info!("session started");
             *slot = Some(sess);
+            // Go live here, before replying: if the events task set it instead, its "status"
+            // event could reach the UI before this reply, and the reply (still "connecting")
+            // would then overwrite it and leave the UI stuck on "Starting…".
+            {
+                let mut rt = state.runtime.lock();
+                rt.session = SessionState::Live;
+                rt.session_started_ms = Some(em_core::transcript::now_ms());
+            }
+            state.latency.lock().clear();
+            *state.providers.usage.lock() = Default::default();
             if state.settings.lock().overlay.show_on_session_start {
                 let _ = set_overlay_visible(app.clone(), true);
             }
@@ -178,7 +199,11 @@ pub async fn stop_session(app: AppHandle, state: State<'_, AppState>) -> AppResu
     if let Some(sess) = state.session.lock().await.take() {
         sess.stop().await;
     }
-    state.router.lock().session_active = false;
+    {
+        let mut r = state.router.lock();
+        r.session_active = false;
+        r.talking = false;
+    }
     state.cancel_translation();
     {
         let mut rt = state.runtime.lock();
@@ -231,6 +256,30 @@ pub fn toggle_my_lang(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
     if let Some(h) = state.helper.lock().as_ref() {
         h.start_speech(speech_locale(&lang), *state.pace.lock());
         crate::outgoing::prewarm_translation(h, &lang, &their);
+    }
+    publish(&app, &state)
+}
+
+/// Always listening, or push-to-talk for noisy rooms.
+#[tauri::command]
+pub fn set_talk_mode(app: AppHandle, state: State<'_, AppState>, mode: em_core::router::TalkMode) -> AppStatus {
+    {
+        let mut r = state.router.lock();
+        r.talk_mode = mode;
+        r.talking = false;
+    }
+    state.update_settings(|s| s.talk_mode = mode);
+    publish(&app, &state)
+}
+
+/// Push-to-talk pressed or released. Releasing translates what was said right away.
+#[tauri::command]
+pub fn set_talking(app: AppHandle, state: State<'_, AppState>, talking: bool) -> AppStatus {
+    let was = std::mem::replace(&mut state.router.lock().talking, talking);
+    if was && !talking {
+        if let Some(h) = state.helper.lock().as_ref() {
+            h.flush_speech();
+        }
     }
     publish(&app, &state)
 }
@@ -733,6 +782,8 @@ mod tests {
 
     fn router() -> OutgoingRouter {
         OutgoingRouter {
+            talk_mode: Default::default(),
+            talking: false,
             passthrough_when_idle: true,
             mode: OutgoingMode::Voice,
             muted: false,

@@ -13,6 +13,7 @@ import Testing
     #expect(try d(#"{"cmd":"start_tap","bundle_ids":["us.zoom.xos"]}"#) == .startTap(bundleIds: ["us.zoom.xos"], pids: []))
     #expect(try d(#"{"cmd":"start_tap","pids":[42]}"#) == .startTap(bundleIds: [], pids: [42]))
     #expect(try d(#"{"cmd":"stop_tap"}"#) == .stopTap)
+    #expect(try d(#"{"cmd":"flush_speech"}"#) == .flushSpeech(stream: .me))
     #expect(try d(#"{"cmd":"list_audio_apps"}"#) == .listAudioApps)
     #expect(try d(#"{"cmd":"translate","id":7,"text":"halo","source":"id","target":"ja"}"#)
         == .translate(id: 7, text: "halo", source: "id", target: "ja"))

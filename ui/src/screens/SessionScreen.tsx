@@ -12,6 +12,9 @@ import {
   setMode,
   setMuted,
   setPace,
+  setTalking,
+  setTalkMode,
+  type TalkMode,
   startSession,
   stopSession,
   toggleMyLang,
@@ -187,6 +190,28 @@ export default function SessionScreen({ status, setStatus, settings, updateSetti
           </div>
           <p className="hint" aria-live="polite">{t(`hear.${hear.hear}`)}</p>
         </div>
+        <SRow label={t("session.talkMode")} hint={status.talkMode === "auto" ? t("session.talkAutoHint") : t("session.talkPttHint")}>
+          <Segmented
+            label={t("session.talkMode")}
+            value={status.talkMode}
+            onChange={(m: TalkMode) => apply(() => setTalkMode(m))}
+            options={(["auto", "pushToTalk"] as TalkMode[]).map((m) => ({ value: m, label: t(`session.talkModes.${m}`) }))}
+          />
+        </SRow>
+        {status.talkMode === "pushToTalk" && running && (
+          <div className="group-pad row talk-row">
+            <Button
+              large
+              variant={status.talking ? "destructive" : "primary"}
+              className={status.talking ? "talking" : ""}
+              aria-pressed={status.talking}
+              onClick={() => apply(() => setTalking(!status.talking))}
+            >
+              {status.talking ? t("session.doneTalking") : t("session.talk")}
+            </Button>
+            <p className="hint" aria-live="polite">{status.talking ? t("session.talkingNow") : t("session.talkIdle")}</p>
+          </div>
+        )}
         <SRow label={t("session.monitor")} hint={t("session.monitorHint")}>
           {settings.monitorVolume > 0 && (
             <input

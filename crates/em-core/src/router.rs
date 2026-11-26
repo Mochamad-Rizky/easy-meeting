@@ -10,6 +10,17 @@ pub enum OutgoingMode {
     Voice,
 }
 
+/// How the user's speech reaches the translator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TalkMode {
+    /// Always listening; speech is cut at pauses.
+    #[default]
+    Auto,
+    /// Only while the user has pressed "Talk" (noisy rooms): nothing else is translated.
+    PushToTalk,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Routing {
     pub mic_to_output: bool,
@@ -29,6 +40,9 @@ pub struct OutgoingRouter {
     pub session_active: bool,
     /// User setting: forward the mic while idle (FR-OUT-8). Default on.
     pub passthrough_when_idle: bool,
+    pub talk_mode: TalkMode,
+    /// Push-to-talk is pressed.
+    pub talking: bool,
 }
 
 impl OutgoingRouter {
@@ -40,10 +54,11 @@ impl OutgoingRouter {
         if !self.session_active {
             return r(self.blackhole_available && self.passthrough_when_idle, false, false);
         }
+        let listening = self.talk_mode == TalkMode::Auto || self.talking;
         match self.effective_mode() {
             OutgoingMode::Off => r(true, false, false),
-            OutgoingMode::Text => r(self.blackhole_available, true, false),
-            OutgoingMode::Voice => r(false, true, true),
+            OutgoingMode::Text => r(self.blackhole_available, listening, false),
+            OutgoingMode::Voice => r(false, listening, true),
         }
     }
 
@@ -90,6 +105,8 @@ mod tests {
             blackhole_available: bh,
             session_active: true,
             passthrough_when_idle: true,
+            talk_mode: TalkMode::Auto,
+            talking: false,
         }
     }
     fn rt(o: bool, g: bool, t: bool) -> Routing {
@@ -128,6 +145,20 @@ mod tests {
         x.blackhole_available = true;
         x.muted = true;
         assert_eq!(x.decide(), rt(false, false, false));
+    }
+
+    #[test]
+    fn push_to_talk_translates_only_while_pressed() {
+        let mut x = r(Voice, false, "id", "ja", true);
+        x.talk_mode = TalkMode::PushToTalk;
+        assert_eq!(x.decide(), rt(false, false, true), "voice mode: nothing from the room, speech still plays");
+        x.talking = true;
+        assert_eq!(x.decide(), rt(false, true, true));
+        let mut t = r(Text, false, "id", "ja", true);
+        t.talk_mode = TalkMode::PushToTalk;
+        assert_eq!(t.decide(), rt(true, false, false), "text mode keeps the original voice");
+        t.talking = true;
+        assert_eq!(t.decide(), rt(true, true, false));
     }
 
     #[test]
