@@ -110,6 +110,9 @@ export interface MeetingApp {
 export const setSubtitles = (enabled: boolean, source: string) => invoke<AppStatus>("set_subtitles", { enabled, source });
 export const meetingApps = () => invoke<MeetingApp[]>("meeting_apps");
 
+export type BindError = "invalid" | "noModifier" | "duplicate" | "unavailable";
+export const setHotkeys = (hotkeys: Record<string, string>) => invoke<Record<string, BindError>>("set_hotkeys", { hotkeys });
+
 export interface Usage {
   mtChars: Record<string, number>;
   ttsChars: Record<string, number>;
@@ -179,7 +182,7 @@ export interface TranscriptLine {
 }
 
 export interface Notice {
-  kind: "mode" | "mute" | "cancel" | "lang";
+  kind: "mode" | "mute" | "cancel" | "lang" | "clickThrough" | "private" | "session";
   value: string;
 }
 

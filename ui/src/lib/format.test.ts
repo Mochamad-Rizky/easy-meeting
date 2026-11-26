@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { exportStem, formatAccelerator, formatClock, formatDecimal } from "./format";
+import { acceleratorFromEvent, exportStem, formatAccelerator, formatClock, formatDecimal } from "./format";
 
 describe("format", () => {
   it("clock", () => {
@@ -13,6 +13,19 @@ describe("format", () => {
   });
   it("export stem is local date and time", () => {
     expect(exportStem(new Date(2026, 10, 26, 14, 2))).toBe("easy-meeting-2026-11-26-1402");
+  });
+  it("builds accelerators from key events", () => {
+    const ev = (code: string, mods: Partial<{ ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }> = {}) => ({
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      code,
+      ...mods,
+    });
+    expect(acceleratorFromEvent(ev("KeyM", { ctrlKey: true, altKey: true }))).toBe("Control+Alt+M");
+    expect(acceleratorFromEvent(ev("Digit3", { metaKey: true, shiftKey: true }))).toBe("Shift+Command+3");
+    expect(acceleratorFromEvent(ev("AltLeft", { altKey: true }))).toBeNull();
   });
   it("accelerators use mac symbols", () => {
     expect(formatAccelerator("Control+Alt+M")).toBe("⌃⌥M");

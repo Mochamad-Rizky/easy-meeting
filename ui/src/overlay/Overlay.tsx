@@ -119,5 +119,11 @@ function noticeLabel(n: Notice, t: ReturnType<typeof useI18n>["t"]): string {
       return t("overlay.notice.cancel");
     case "lang":
       return t("overlay.notice.lang", { v: t(`langs.${n.value as "id" | "en" | "ja"}`) });
+    case "clickThrough":
+      return n.value === "on" ? t("overlay.notice.clickThroughOn") : t("overlay.notice.clickThroughOff");
+    case "private":
+      return n.value === "on" ? t("overlay.notice.privateOn") : t("overlay.notice.privateOff");
+    case "session":
+      return n.value === "on" ? t("overlay.notice.sessionOn") : n.value === "off" ? t("overlay.notice.sessionOff") : t("overlay.notice.sessionFailed");
   }
 }

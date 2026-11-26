@@ -8,7 +8,6 @@ mod state;
 mod voice;
 
 use tauri::{LogicalPosition, Manager};
-use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 use crate::state::AppState;
 
@@ -41,6 +40,7 @@ fn init_logging(app: &tauri::App) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(shortcuts::plugin())
+        .manage(shortcuts::Registered::default())
         .setup(|app| {
             init_logging(app);
             let settings_path = app.path().app_data_dir().ok().map(|d| d.join(em_core::settings::FILE_NAME));
@@ -73,8 +73,9 @@ pub fn run() {
                     }
                 }
             }
-            if let Err(e) = app.global_shortcut().register_multiple(shortcuts::SHORTCUTS) {
-                tracing::warn!("global shortcuts unavailable: {e}");
+            let bad = shortcuts::apply(app.handle());
+            if !bad.is_empty() {
+                tracing::warn!("hotkeys not active: {bad:?}");
             }
             Ok(())
         })
@@ -112,6 +113,7 @@ pub fn run() {
             commands::open_provider_link,
             commands::set_subtitles,
             commands::meeting_apps,
+            commands::set_hotkeys,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Easy Meeting")

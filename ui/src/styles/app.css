@@ -162,3 +162,4 @@ dialog.confirm .row { justify-content: flex-end; }
 .profile-facts { display: flex; gap: var(--space-3); flex-wrap: wrap; font-size: var(--text-caption); color: var(--text-secondary); }
 .editor { background: var(--bg-window); }
 .editor > * + * { border-top: 1px solid var(--border); }
+.err-text { color: var(--status-danger); }

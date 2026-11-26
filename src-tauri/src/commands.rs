@@ -449,6 +449,19 @@ fn now_rfc3339() -> String {
     format!("unix-ms:{ms}")
 }
 
+/// Save hotkey bindings (action id → accelerator, "" disables) and register them.
+/// Returns the bindings that could not be activated and why (FR-KEY-2).
+#[tauri::command]
+pub fn set_hotkeys(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    hotkeys: std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, crate::shortcuts::BindError> {
+    let saved = state.update_settings(|s| s.hotkeys = hotkeys);
+    let _ = app.emit("settings", &saved);
+    crate::shortcuts::apply(&app)
+}
+
 /// Meeting apps the subtitle source picker offers.
 #[tauri::command]
 pub fn meeting_apps() -> Vec<em_core::incoming::MeetingApp> {

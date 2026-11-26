@@ -21,6 +21,20 @@ export function exportStem(d: Date): string {
   return `easy-meeting-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
 }
 
+/** Keyboard event → accelerator string the backend understands, or null while only modifiers are held. */
+export function acceleratorFromEvent(e: { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean; code: string }): string | null {
+  const key = /^Key[A-Z]$/.test(e.code)
+    ? e.code.slice(3)
+    : /^Digit\d$/.test(e.code)
+      ? e.code.slice(5)
+      : /^F\d{1,2}$/.test(e.code) || ["Space", "Comma", "Period", "Slash", "Semicolon", "Quote", "BracketLeft", "BracketRight", "Minus", "Equal", "Backquote"].includes(e.code)
+        ? e.code
+        : null;
+  if (!key) return null;
+  const mods = [e.ctrlKey && "Control", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Command"].filter(Boolean);
+  return [...mods, key].join("+");
+}
+
 /** "Control+Alt+M" → "⌃⌥M" (macOS key symbols, UI spec §3.7). */
 export function formatAccelerator(acc: string): string {
   const sym: Record<string, string> = { Control: "⌃", Ctrl: "⌃", Alt: "⌥", Option: "⌥", Shift: "⇧", Command: "⌘", Cmd: "⌘", Super: "⌘" };

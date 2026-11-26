@@ -1,10 +1,11 @@
-import { useState } from "react";
-import { Button, Group, Segmented, SRow, Toggle, useCopy } from "../components/ui";
+import { useEffect, useState } from "react";
+import { Button, Group, Keycap, Segmented, SRow, Toggle, useCopy } from "../components/ui";
 import { useI18n } from "../i18n";
-import { getDiagnostics, openFolder, setOverlayVisible, type Lang, type OverlaySettings, type Settings } from "../lib/api";
+import { getDiagnostics, openFolder, setHotkeys, setOverlayVisible, type BindError, type Lang, type OverlaySettings, type Settings } from "../lib/api";
+import { acceleratorFromEvent } from "../lib/format";
 import { LANGS, type ScreenProps } from "./types";
 
-type Tab = "general" | "overlay" | "privacy" | "advanced";
+type Tab = "general" | "overlay" | "hotkeys" | "privacy" | "advanced";
 
 export default function SettingsScreen({ settings, updateSettings, run }: ScreenProps) {
   const { t } = useI18n();
@@ -23,7 +24,7 @@ export default function SettingsScreen({ settings, updateSettings, run }: Screen
         label={t("nav.settings")}
         value={tab}
         onChange={setTab}
-        options={(["general", "overlay", "privacy", "advanced"] as Tab[]).map((v) => ({ value: v, label: t(`settings.${v}`) }))}
+        options={(["general", "overlay", "hotkeys", "privacy", "advanced"] as Tab[]).map((v) => ({ value: v, label: t(`settings.${v}`) }))}
       />
 
       {tab === "general" && (
@@ -96,6 +97,8 @@ export default function SettingsScreen({ settings, updateSettings, run }: Screen
         </Group>
       )}
 
+      {tab === "hotkeys" && <HotkeysTab settings={settings} run={run} />}
+
       {tab === "privacy" && (
         <Group>
           <SRow label={t("settings.dataFolder")} hint={t("settings.dataFolderHint")}>
@@ -122,5 +125,83 @@ export default function SettingsScreen({ settings, updateSettings, run }: Screen
         </Group>
       )}
     </div>
+  );
+}
+
+const HOTKEY_ORDER = [
+  "toggleSession",
+  "modeOriginal",
+  "modeText",
+  "modeVoice",
+  "toggleMute",
+  "cancelSpeech",
+  "toggleMyLang",
+  "togglePrivate",
+  "toggleOverlay",
+  "toggleClickThrough",
+] as const;
+
+const DEFAULT_HOTKEYS: Record<(typeof HOTKEY_ORDER)[number], string> = {
+  toggleSession: "Control+Alt+S",
+  modeOriginal: "Control+Alt+1",
+  modeText: "Control+Alt+2",
+  modeVoice: "Control+Alt+3",
+  toggleMute: "Control+Alt+M",
+  cancelSpeech: "Control+Alt+X",
+  toggleMyLang: "Control+Alt+L",
+  togglePrivate: "Control+Alt+P",
+  toggleOverlay: "Control+Alt+H",
+  toggleClickThrough: "Control+Alt+O",
+};
+
+function HotkeysTab({ settings, run }: { settings: Settings; run: ScreenProps["run"] }) {
+  const { t } = useI18n();
+  const [recording, setRecording] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, BindError>>({});
+  const save = (hotkeys: Record<string, string>) => run(() => setHotkeys(hotkeys)).then((e) => e && setErrors(e));
+
+  useEffect(() => {
+    if (!recording) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") return setRecording(null);
+      if (e.key === "Backspace" || e.key === "Delete") {
+        setRecording(null);
+        return void save({ ...settings.hotkeys, [recording]: "" });
+      }
+      const acc = acceleratorFromEvent(e);
+      if (!acc) return;
+      setRecording(null);
+      void save({ ...settings.hotkeys, [recording]: acc });
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recording, settings.hotkeys]);
+
+  return (
+    <Group>
+      <div className="group-pad">
+        <p className="hint">{t("hotkeys.hint")}</p>
+      </div>
+      {HOTKEY_ORDER.map((id) => {
+        const acc = settings.hotkeys[id] ?? "";
+        const err = errors[id];
+        return (
+          <SRow key={id} label={t(`hotkeys.actions.${id}`)} hint={err ? <span className="err-text">{t(`hotkeys.errors.${err}`)}</span> : undefined}>
+            <Button aria-label={`${t(`hotkeys.actions.${id}`)}: ${acc || t("hotkeys.disabled")}`} onClick={() => setRecording(id)}>
+              {recording === id ? t("hotkeys.record") : acc ? <Keycap accelerator={acc} /> : t("hotkeys.disabled")}
+            </Button>
+          </SRow>
+        );
+      })}
+      <div className="group-pad row">
+        <span className="spacer" />
+        <Button variant="plain" onClick={() => save({ ...settings.hotkeys, ...DEFAULT_HOTKEYS })}>
+          {t("hotkeys.reset")}
+        </Button>
+      </div>
+    </Group>
   );
 }
