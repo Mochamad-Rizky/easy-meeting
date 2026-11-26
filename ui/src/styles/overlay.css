@@ -21,7 +21,8 @@ html.overlay-window, html.overlay-window body { background: transparent; }
 .ov-line.cancelled .ov-main { text-decoration: line-through; opacity: 0.6; }
 .ov-pending { letter-spacing: 0.2em; opacity: 0.6; }
 .ov-empty { flex: 1; display: flex; align-items: center; justify-content: center; opacity: 0.6; font-size: 14px; }
-.ov-foot { display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 14px; opacity: 0.85; white-space: nowrap; overflow: hidden; }
+/* No opacity here: it would create a stacking context painted above the talk button. */
+.ov-foot { display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 14px; color: rgba(255, 255, 255, 0.85); white-space: nowrap; overflow: hidden; padding-right: 150px; }
 .ov-dot { width: 7px; height: 7px; border-radius: 50%; background: #8e8e93; flex: none; }
 .ov-dot.live { background: #32d74b; }
 .ov-dot.warn { background: #ff9f0a; }
@@ -33,7 +34,7 @@ html.overlay-window, html.overlay-window body { background: transparent; }
 .ov-chip.warn { background: #ff9f0a; border-color: transparent; color: #1c1c1e; }
 .ov-err { color: #ff8a80; overflow: hidden; text-overflow: ellipsis; }
 .ov-notice { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); padding: 2px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.92); color: #1c1c1e; font-size: 12px; font-weight: 600; text-shadow: none; }
-.ov-hide { position: absolute; top: 6px; right: 8px; width: 20px; height: 20px; border: 0; border-radius: 4px; background: rgba(255, 255, 255, 0.15); color: #fff; display: none; align-items: center; justify-content: center; padding: 0; cursor: default; }
+.ov-hide { position: absolute; z-index: 10; top: 6px; right: 8px; width: 20px; height: 20px; border: 0; border-radius: 4px; background: rgba(255, 255, 255, 0.15); color: #fff; display: none; align-items: center; justify-content: center; padding: 0; cursor: default; }
 .ov:hover .ov-hide, .ov-hide:focus-visible { display: inline-flex; }
-.ov-talk { position: absolute; right: 12px; bottom: 8px; height: 26px; padding: 0 14px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.9); color: #1c1c1e; font: inherit; font-size: 12px; font-weight: 600; text-shadow: none; cursor: default; }
+.ov-talk { position: absolute; z-index: 10; right: 12px; bottom: 8px; height: 26px; padding: 0 14px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.9); color: #1c1c1e; font: inherit; font-size: 12px; font-weight: 600; text-shadow: none; cursor: default; }
 .ov-talk.on { background: #ff453a; color: #fff; }

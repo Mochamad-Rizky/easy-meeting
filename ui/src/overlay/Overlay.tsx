@@ -92,7 +92,19 @@ export function OverlayView({
           type="button"
           className={`ov-talk${status.talking ? " on" : ""}`}
           aria-pressed={status.talking}
-          onClick={onTalk}
+          // React on press, not on click: while talking the overlay re-renders ~10x per second,
+          // and a click needs mousedown and mouseup on the same element. Keyboard still works.
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            onTalk?.();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onTalk?.();
+            }
+          }}
         >
           {status.talking ? t("overlay.doneTalking") : t("overlay.talk")}
         </button>
