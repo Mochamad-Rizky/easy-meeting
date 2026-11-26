@@ -26,6 +26,10 @@ pub struct Routing {
     pub mic_to_output: bool,
     pub mic_to_translator: bool,
     pub translation_to_output: bool,
+    /// Push-to-talk released: keep the translator fed, but with digital silence instead of the
+    /// mic. Apple dictation only finalizes once it receives audio past the cut, so sending
+    /// nothing would hold the last sentence until the user talks again.
+    pub translator_silent: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -47,18 +51,27 @@ pub struct OutgoingRouter {
 
 impl OutgoingRouter {
     pub fn decide(&self) -> Routing {
-        let r = |o, g, t| Routing { mic_to_output: o, mic_to_translator: g, translation_to_output: t };
+        let r = |o, g, t| Routing {
+            mic_to_output: o,
+            mic_to_translator: g,
+            translation_to_output: t,
+            translator_silent: false,
+        };
         if self.muted {
             return r(false, false, false);
         }
         if !self.session_active {
             return r(self.blackhole_available && self.passthrough_when_idle, false, false);
         }
-        let listening = self.talk_mode == TalkMode::Auto || self.talking;
+        let silent = self.talk_mode == TalkMode::PushToTalk && !self.talking;
+        let with = |mut x: Routing| {
+            x.translator_silent = silent && x.mic_to_translator;
+            x
+        };
         match self.effective_mode() {
             OutgoingMode::Off => r(true, false, false),
-            OutgoingMode::Text => r(self.blackhole_available, listening, false),
-            OutgoingMode::Voice => r(false, listening, true),
+            OutgoingMode::Text => with(r(self.blackhole_available, true, false)),
+            OutgoingMode::Voice => with(r(false, true, true)),
         }
     }
 
@@ -110,7 +123,10 @@ mod tests {
         }
     }
     fn rt(o: bool, g: bool, t: bool) -> Routing {
-        Routing { mic_to_output: o, mic_to_translator: g, translation_to_output: t }
+        Routing { mic_to_output: o, mic_to_translator: g, translation_to_output: t, translator_silent: false }
+    }
+    fn silent(o: bool, t: bool) -> Routing {
+        Routing { mic_to_output: o, mic_to_translator: true, translation_to_output: t, translator_silent: true }
     }
 
     #[test]
@@ -151,12 +167,12 @@ mod tests {
     fn push_to_talk_translates_only_while_pressed() {
         let mut x = r(Voice, false, "id", "ja", true);
         x.talk_mode = TalkMode::PushToTalk;
-        assert_eq!(x.decide(), rt(false, false, true), "voice mode: nothing from the room, speech still plays");
+        assert_eq!(x.decide(), silent(false, true), "voice mode: silence instead of the room, speech still plays");
         x.talking = true;
         assert_eq!(x.decide(), rt(false, true, true));
         let mut t = r(Text, false, "id", "ja", true);
         t.talk_mode = TalkMode::PushToTalk;
-        assert_eq!(t.decide(), rt(true, false, false), "text mode keeps the original voice");
+        assert_eq!(t.decide(), silent(true, false), "text mode keeps the original voice");
         t.talking = true;
         assert_eq!(t.decide(), rt(true, true, false));
     }

@@ -38,8 +38,13 @@ pub struct SessionConfig {
 }
 
 /// Split one mic block into (to virtual-mic output, to the translator).
+/// With push-to-talk released the translator gets silence of the same length, never the room.
 pub fn route_mic_block(routing: Routing, block: &[f32]) -> (Option<Vec<f32>>, Option<Vec<f32>>) {
-    (routing.mic_to_output.then(|| block.to_vec()), routing.mic_to_translator.then(|| block.to_vec()))
+    let to_translator =
+        routing
+            .mic_to_translator
+            .then(|| if routing.translator_silent { vec![0.0; block.len()] } else { block.to_vec() });
+    (routing.mic_to_output.then(|| block.to_vec()), to_translator)
 }
 
 /// Apple dictation gives no punctuation for Indonesian; a final period keeps
@@ -591,7 +596,20 @@ mod tests {
     use em_core::router::Routing;
 
     fn rt(o: bool, g: bool, t: bool) -> Routing {
-        Routing { mic_to_output: o, mic_to_translator: g, translation_to_output: t }
+        Routing { mic_to_output: o, mic_to_translator: g, translation_to_output: t, translator_silent: false }
+    }
+
+    #[test]
+    fn released_push_to_talk_sends_silence_not_the_room() {
+        let r = Routing {
+            mic_to_output: false,
+            mic_to_translator: true,
+            translation_to_output: true,
+            translator_silent: true,
+        };
+        let (out, tr) = route_mic_block(r, &[0.4, -0.3]);
+        assert_eq!(out, None);
+        assert_eq!(tr, Some(vec![0.0, 0.0]));
     }
 
     #[test]
