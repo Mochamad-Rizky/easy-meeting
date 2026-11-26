@@ -62,7 +62,7 @@ export default function ControlPanel() {
     try {
       return await f();
     } catch (e) {
-      setError(String(e));
+      setError(JSON.stringify(e));
     } finally {
       setBusy(false);
     }
@@ -75,7 +75,7 @@ export default function ControlPanel() {
         <SessionPill status={status.session} />
       </header>
 
-      {(error || status.lastError) && <p className="error">{error ?? status.lastError}</p>}
+      {(error || status.lastError) && <p className="error">{error ?? `${status.lastError?.code} ${status.lastError?.detail}`}</p>}
 
       <section className="card">
         <h2>Sesi</h2>
@@ -200,7 +200,7 @@ export default function ControlPanel() {
         <div className="log" ref={logRef}>
           {lines.length === 0 && <p className="hint">Belum ada percakapan.</p>}
           {lines.map((l) => (
-            <div key={`${l.direction}-${l.id}`} className={`log-line ${l.isFinal ? "" : "partial"}`}>
+            <div key={`${l.direction}-${l.id}`} className={`log-line ${l.status === "partial" ? "partial" : ""}`}>
               <strong>{l.direction === "me" ? "Saya" : "Mereka"}:</strong> {l.original}
               <div className="log-tr">{l.translated}</div>
             </div>

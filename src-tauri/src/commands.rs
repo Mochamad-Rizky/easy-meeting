@@ -1,6 +1,7 @@
 //! Tauri commands and the status snapshot sent to the UI.
 
 use em_core::apple::protocol::Pace;
+use em_core::error::{AppError, AppResult, ErrorCode, OrCode};
 use em_core::router::{OutgoingMode, OutgoingRouter};
 use em_core::settings::Settings;
 use serde::Serialize;
@@ -21,7 +22,7 @@ pub struct AppStatus {
     pub muted: bool,
     pub my_lang: String,
     pub their_lang: String,
-    pub last_error: Option<String>,
+    pub last_error: Option<AppError>,
     pub voice: VoiceSummary,
     pub pace: Pace,
 }
@@ -64,23 +65,19 @@ pub fn get_status(state: State<'_, AppState>) -> AppStatus {
 const LANGS: [&str; 3] = ["id", "en", "ja"];
 
 #[tauri::command]
-pub async fn start_session(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    cfg: SessionConfig,
-) -> Result<AppStatus, String> {
+pub async fn start_session(app: AppHandle, state: State<'_, AppState>, cfg: SessionConfig) -> AppResult<AppStatus> {
     if !LANGS.contains(&cfg.my_lang.as_str()) || !LANGS.contains(&cfg.their_lang.as_str()) {
-        return Err("Bahasa tidak didukung".into());
+        return Err(AppError::new(ErrorCode::UnsupportedLanguage, format!("{} → {}", cfg.my_lang, cfg.their_lang)));
     }
     let mut slot = state.session.lock().await;
     if let Some(old) = slot.take() {
         old.stop().await;
     }
     if let Err(e) = state.ensure_engine(&app) {
-        let msg = format!("Gagal membuka audio: {e}");
-        state.runtime.lock().last_error = Some(msg.clone());
+        let err = AppError::from_anyhow(&e, ErrorCode::AudioOpen);
+        state.runtime.lock().last_error = Some(err.clone());
         publish(&app, &state);
-        return Err(msg);
+        return Err(err);
     }
     {
         let mut r = state.router.lock();
@@ -108,21 +105,21 @@ pub async fn start_session(
             Ok(publish(&app, &state))
         }
         Err(e) => {
-            let msg = format!("Gagal memulai: {e}");
+            let err = AppError::new(ErrorCode::SessionStart, e);
             {
                 state.router.lock().session_active = false;
                 let mut rt = state.runtime.lock();
-                rt.session = SessionState::Failed { reason: msg.clone() };
-                rt.last_error = Some(msg.clone());
+                rt.session = SessionState::Failed { error: err.clone() };
+                rt.last_error = Some(err.clone());
             }
             publish(&app, &state);
-            Err(msg)
+            Err(err)
         }
     }
 }
 
 #[tauri::command]
-pub async fn stop_session(app: AppHandle, state: State<'_, AppState>) -> Result<AppStatus, String> {
+pub async fn stop_session(app: AppHandle, state: State<'_, AppState>) -> AppResult<AppStatus> {
     if let Some(sess) = state.session.lock().await.take() {
         sess.stop().await;
     }
@@ -188,13 +185,13 @@ pub fn set_pace(app: AppHandle, state: State<'_, AppState>, pace: Pace) -> AppSt
 }
 
 #[tauri::command]
-pub fn start_voice_engine(app: AppHandle, state: State<'_, AppState>) -> Result<AppStatus, String> {
+pub fn start_voice_engine(app: AppHandle, state: State<'_, AppState>) -> AppResult<AppStatus> {
     voice::start_engine(&app, &state.voice)?;
     Ok(publish(&app, &state))
 }
 
 #[tauri::command]
-pub fn set_voice_source(app: AppHandle, state: State<'_, AppState>, source: VoiceSource) -> Result<AppStatus, String> {
+pub fn set_voice_source(app: AppHandle, state: State<'_, AppState>, source: VoiceSource) -> AppResult<AppStatus> {
     state.voice.lock().source = source;
     state.update_settings(|s| s.voice_source = source);
     if source == VoiceSource::Clone {
@@ -206,8 +203,8 @@ pub fn set_voice_source(app: AppHandle, state: State<'_, AppState>, source: Voic
 }
 
 #[tauri::command]
-pub fn start_voice_recording(app: AppHandle, state: State<'_, AppState>) -> Result<AppStatus, String> {
-    state.ensure_engine(&app).map_err(|e| format!("Gagal membuka mikrofon: {e}"))?;
+pub fn start_voice_recording(app: AppHandle, state: State<'_, AppState>) -> AppResult<AppStatus> {
+    state.ensure_engine(&app).map_err(|e| AppError::from_anyhow(&e, ErrorCode::AudioOpen))?;
     if let Some(e) = state.engine.lock().as_ref() {
         *e.recorder.lock() = Some(Vec::new());
     }
@@ -226,16 +223,18 @@ pub fn cancel_voice_recording(app: AppHandle, state: State<'_, AppState>) -> App
 
 /// Save the recording as the reference voice; returns its length in seconds.
 #[tauri::command]
-pub async fn stop_voice_recording(app: AppHandle, state: State<'_, AppState>, script: String) -> Result<f32, String> {
+pub async fn stop_voice_recording(app: AppHandle, state: State<'_, AppState>, script: String) -> AppResult<f32> {
     let (samples, mic_hz) = {
         let engine = state.engine.lock();
-        let e = engine.as_ref().ok_or("Mikrofon belum aktif")?;
+        let e = engine.as_ref().or_code(ErrorCode::MicNotActive)?;
         let samples = e.recorder.lock().take().unwrap_or_default();
         (samples, e.mic_hz)
     };
     state.voice.lock().recording = false;
-    let dir = voice::voice_dir(&app).map_err(|e| e.to_string())?;
-    let saved = voice::save_reference(&dir, &samples, mic_hz, &script).map_err(|e| e.to_string());
+    let dir = voice::voice_dir(&app).or_code(ErrorCode::VoiceSaveFailed)?;
+    // Keep the specific code (too short / too long) when validation failed.
+    let saved = voice::save_reference(&dir, &samples, mic_hz, &script)
+        .map_err(|e| e.downcast::<AppError>().unwrap_or_else(|e| AppError::new(ErrorCode::VoiceSaveFailed, e)));
     let seconds = match saved {
         Ok(s) => s,
         Err(e) => {
@@ -251,7 +250,7 @@ pub async fn stop_voice_recording(app: AppHandle, state: State<'_, AppState>, sc
     publish(&app, &state);
     if let Some(c) = client {
         let (wav, _) = voice::reference_paths(&dir);
-        c.set_voice(&wav, &script).await.map_err(|e| format!("Mesin suara menolak rekaman: {e}"))?;
+        c.set_voice(&wav, &script).await.or_code(ErrorCode::VoiceRejected)?;
         state.voice.lock().engine = voice::VoiceEngineState::Ready;
         publish(&app, &state);
     }
@@ -260,8 +259,8 @@ pub async fn stop_voice_recording(app: AppHandle, state: State<'_, AppState>, sc
 
 /// Speak `text` with the cloned voice on the Mac's speakers (not into the meeting).
 #[tauri::command]
-pub async fn test_voice(state: State<'_, AppState>, text: String, lang: String) -> Result<(), String> {
-    let client = state.voice.lock().client.clone().ok_or("Mesin suara belum siap")?;
+pub async fn test_voice(state: State<'_, AppState>, text: String, lang: String) -> AppResult<()> {
+    let client = state.voice.lock().client.clone().or_code(ErrorCode::VoiceNotReady)?;
     let mut pcm: Vec<i16> = Vec::new();
     client
         .synthesize(&text, &lang, |c| {
@@ -269,7 +268,7 @@ pub async fn test_voice(state: State<'_, AppState>, text: String, lang: String) 
             true
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .or_code(ErrorCode::VoiceTestFailed)?;
     let path = std::env::temp_dir().join("easy-meeting-voice-test.wav");
     let spec = hound::WavSpec {
         channels: 1,
@@ -277,12 +276,12 @@ pub async fn test_voice(state: State<'_, AppState>, text: String, lang: String) 
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
     };
-    let mut w = hound::WavWriter::create(&path, spec).map_err(|e| e.to_string())?;
+    let mut w = hound::WavWriter::create(&path, spec).or_code(ErrorCode::VoiceTestFailed)?;
     for s in pcm {
-        w.write_sample(s).map_err(|e| e.to_string())?;
+        w.write_sample(s).or_code(ErrorCode::VoiceTestFailed)?;
     }
-    w.finalize().map_err(|e| e.to_string())?;
-    std::process::Command::new("afplay").arg(&path).spawn().map_err(|e| e.to_string())?;
+    w.finalize().or_code(ErrorCode::VoiceTestFailed)?;
+    std::process::Command::new("afplay").arg(&path).spawn().or_code(ErrorCode::VoiceTestFailed)?;
     Ok(())
 }
 
@@ -312,14 +311,14 @@ pub fn transcript_file_name(unix_secs: u64) -> String {
 
 /// Save the transcript markdown under ~/Documents/Easy Meeting and return the path.
 #[tauri::command]
-pub fn export_transcript(app: AppHandle, markdown: String) -> Result<String, String> {
+pub fn export_transcript(app: AppHandle, markdown: String) -> AppResult<String> {
     use tauri::Manager;
-    let dir = app.path().document_dir().map_err(|e| e.to_string())?.join("Easy Meeting");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = app.path().document_dir().or_code(ErrorCode::ExportFailed)?.join("Easy Meeting");
+    std::fs::create_dir_all(&dir).or_code(ErrorCode::ExportFailed)?;
     let secs =
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
     let path = dir.join(transcript_file_name(secs));
-    std::fs::write(&path, markdown).map_err(|e| e.to_string())?;
+    std::fs::write(&path, markdown).or_code(ErrorCode::ExportFailed)?;
     Ok(path.display().to_string())
 }
 

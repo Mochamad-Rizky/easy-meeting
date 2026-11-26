@@ -4,6 +4,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
+use em_core::error::{AppError, AppResult, ErrorCode, OrCode};
 use em_core::voice::client::CloneClient;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -36,7 +37,7 @@ pub enum VoiceEngineState {
     NeedsVoice,
     Ready,
     Failed {
-        reason: String,
+        error: AppError,
     },
 }
 
@@ -48,12 +49,13 @@ pub fn choose_audio_source(source: VoiceSource, engine_ready: bool) -> AudioSour
     }
 }
 
-pub fn validate_sample(seconds: f32) -> Result<(), String> {
+pub fn validate_sample(seconds: f32) -> AppResult<()> {
+    let detail = format!("{seconds:.1}s, allowed {MIN_SAMPLE_SECS:.0}–{MAX_SAMPLE_SECS:.0}s");
     if seconds < MIN_SAMPLE_SECS {
-        return Err(format!("Rekaman terlalu pendek ({seconds:.1} dtk) — minimal {MIN_SAMPLE_SECS:.0} detik"));
+        return Err(AppError::new(ErrorCode::VoiceRecordingTooShort, detail));
     }
     if seconds > MAX_SAMPLE_SECS {
-        return Err(format!("Rekaman terlalu panjang ({seconds:.1} dtk) — maksimal {MAX_SAMPLE_SECS:.0} detik"));
+        return Err(AppError::new(ErrorCode::VoiceRecordingTooLong, detail));
     }
     Ok(())
 }
@@ -167,15 +169,15 @@ fn set_engine(app: &AppHandle, engine: VoiceEngineState, client: Option<CloneCli
 }
 
 /// Start the sidecar once; first run installs packages and downloads ~4 GB.
-pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> Result<(), String> {
+pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> AppResult<()> {
     let mut v = voice.lock();
     if matches!(v.engine, VoiceEngineState::Starting | VoiceEngineState::Ready | VoiceEngineState::NeedsVoice) {
         return Ok(());
     }
-    let uv = find_uv().ok_or("uv tidak ditemukan — install dengan `brew install uv`")?;
-    let dir = voice_dir(app).map_err(|e| e.to_string())?;
+    let uv = find_uv().or_code(ErrorCode::VoiceUvMissing)?;
+    let dir = voice_dir(app).or_code(ErrorCode::VoiceEngineStart)?;
     let (wav, txt) = reference_paths(&dir);
-    let token = new_token().map_err(|e| format!("Gagal membuat token mesin suara: {e}"))?;
+    let token = new_token().or_code(ErrorCode::VoiceEngineStart)?;
     let mut cmd = Command::new(uv);
     cmd.current_dir(sidecar_dir())
         .args(["run", "--quiet", "python", "server.py", "--port", "0", "--watch-stdin", "--voice-dir"])
@@ -187,8 +189,8 @@ pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> Result<(), 
     if wav.is_file() && txt.is_file() {
         cmd.arg("--voice-wav").arg(&wav).arg("--ref-text-file").arg(&txt);
     }
-    let mut child = cmd.spawn().map_err(|e| format!("Gagal menjalankan sidecar suara: {e}"))?;
-    let stdout = child.stdout.take().ok_or("sidecar tanpa stdout")?;
+    let mut child = cmd.spawn().or_code(ErrorCode::VoiceEngineStart)?;
+    let stdout = child.stdout.take().or_code(ErrorCode::VoiceEngineStart)?;
     v.stdin = child.stdin.take();
     v.child = Some(child);
     v.engine = VoiceEngineState::Starting;
@@ -212,10 +214,14 @@ pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> Result<(), 
             let was_running = !matches!(state.voice.lock().engine, VoiceEngineState::Off);
             if was_running {
                 state.voice.lock().client = None;
-                set_engine(&app, VoiceEngineState::Failed { reason: "Mesin suara berhenti".into() }, None);
+                set_engine(
+                    &app,
+                    VoiceEngineState::Failed { error: AppError::code(ErrorCode::VoiceEngineStopped) },
+                    None,
+                );
             }
         })
-        .map_err(|e| e.to_string())?;
+        .or_code(ErrorCode::VoiceEngineStart)?;
     Ok(())
 }
 
@@ -225,7 +231,7 @@ pub fn save_reference(dir: &Path, mono: &[f32], src_hz: u32, script: &str) -> an
     let mut out = rs.process(mono);
     out.extend(rs.process(&vec![0.0; (src_hz / 10) as usize])); // flush the filter tail
     let seconds = out.len() as f32 / REFERENCE_HZ as f32;
-    validate_sample(seconds).map_err(anyhow::Error::msg)?;
+    validate_sample(seconds)?;
     let (wav, txt) = reference_paths(dir);
     let spec = hound::WavSpec {
         channels: 1,
@@ -297,7 +303,8 @@ mod tests {
     #[test]
     fn source_serializes_lowercase() {
         assert_eq!(serde_json::to_string(&VoiceSource::Clone).unwrap(), "\"clone\"");
-        let st = serde_json::to_string(&VoiceEngineState::Failed { reason: "x".into() }).unwrap();
-        assert_eq!(st, r#"{"state":"failed","reason":"x"}"#);
+        let st = serde_json::to_string(&VoiceEngineState::Failed { error: AppError::new(ErrorCode::Internal, "x") })
+            .unwrap();
+        assert_eq!(st, r#"{"state":"failed","error":{"code":"INTERNAL","detail":"x"}}"#);
     }
 }

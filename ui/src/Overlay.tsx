@@ -9,7 +9,7 @@ function sessionDot(s: AppStatus["session"]): { cls: string; label: string } {
     case "connecting":
       return { cls: "dot warn", label: "menyiapkan…" };
     case "failed":
-      return { cls: "dot fail", label: s.reason };
+      return { cls: "dot fail", label: s.error.code };
     default:
       return { cls: "dot idle", label: "belum mulai" };
   }
@@ -38,7 +38,7 @@ export function OverlayView({ status, lines }: { status: AppStatus; lines: Trans
           </div>
         )}
         {lines.map((l) => (
-          <div key={`${l.direction}-${l.id}`} className={`line ${l.isFinal ? "" : "partial"}`}>
+          <div key={`${l.direction}-${l.id}`} className={`line ${l.status === "partial" ? "partial" : ""}`}>
             <span className="who">
               {l.direction === "me" ? `${LANG_FLAG[status.myLang]} Saya` : `${LANG_FLAG[status.theirLang]} Mereka`}
             </span>

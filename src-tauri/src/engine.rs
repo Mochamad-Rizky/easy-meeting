@@ -9,6 +9,7 @@ use em_core::audio::mixer::OutputMixer;
 use em_core::audio::pcm::f32_to_i16;
 use em_core::audio::resample::StreamResampler;
 use em_core::audio::{CHUNK_SAMPLES, HELPER_IN_HZ};
+use em_core::error::{AppError, ErrorCode};
 use em_core::router::OutgoingRouter;
 use parking_lot::Mutex;
 use tauri::{AppHandle, Manager};
@@ -90,9 +91,9 @@ impl AudioEngine {
                         r.lock().blackhole_available = false;
                         mixer.cancel_translation();
                         tracing::warn!("blackhole output error: {e}");
-                        "BlackHole terputus — mode Teks".to_string()
+                        AppError::new(ErrorCode::VirtualMicLost, e)
                     }
-                    AudioError::Input(e) => format!("Mikrofon bermasalah: {e}"),
+                    AudioError::Input(e) => AppError::new(ErrorCode::MicFailed, e),
                 };
                 state.runtime.lock().last_error = Some(msg);
                 publish(&app, &state);

@@ -16,7 +16,7 @@ const status: AppStatus = {
   voice: { source: "clone", engine: { state: "ready" }, enrolled: true, recording: false },
   pace: "live",
 };
-const line: TranscriptLine = { id: 1, direction: "me", original: "halo", translated: "こんにちは", isFinal: true };
+const line: TranscriptLine = { id: 1, direction: "me", original: "halo", translated: "こんにちは", status: "done", atMs: 0 };
 
 describe("OverlayView", () => {
   it("whole overlay is a deep drag region so text can be grabbed", () => {

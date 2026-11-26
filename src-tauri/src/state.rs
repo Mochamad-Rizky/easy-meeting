@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use em_core::apple::helper::AppleHelper;
+use em_core::error::AppError;
 use em_core::router::OutgoingRouter;
 use em_core::settings::Settings;
 use parking_lot::Mutex;
@@ -18,7 +19,7 @@ pub enum SessionState {
     Connecting,
     Live,
     Failed {
-        reason: String,
+        error: AppError,
     },
 }
 
@@ -29,7 +30,7 @@ pub struct RuntimeStatus {
     pub input_device: Option<String>,
     pub speaker_warning: bool,
     pub session: SessionState,
-    pub last_error: Option<String>,
+    pub last_error: Option<AppError>,
 }
 
 pub struct AppState {

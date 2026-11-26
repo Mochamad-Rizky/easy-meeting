@@ -440,7 +440,7 @@ Setiap error yang tampil ke pengguna punya tiga bagian:
 2. **Kenapa (bila diketahui)** dan **apa yang harus dilakukan**, dengan tombol aksi bila ada. ("Easy Meeting belum diberi izin mikrofon. [Buka Pengaturan Sistem]")
 3. **Detail teknis** tersembunyi di balik "Detail", bisa disalin, untuk dilampirkan di issue.
 
-Katalog error disimpan sebagai kode stabil (`E_MIC_PERMISSION`, `E_BLACKHOLE_MISSING`, `E_HELPER_CRASHED`, `E_TRANSLATE_PACK_MISSING`, `E_DICTATION_ASSET`, `E_VOICE_ENGINE_FAILED`, `E_VOICE_DOWNLOAD`, `E_DEVICE_LOST`, `E_EXPORT_FAILED`, `E_PROVIDER_AUTH`, `E_PROVIDER_QUOTA`, `E_PROVIDER_NETWORK`, `E_PROVIDER_UNSUPPORTED_LANG`, …). Backend mengirim kode + detail; teks pengguna berasal dari file i18n. Backend tidak boleh mengirim kalimat UI dalam bahasa tertentu (saat ini pesan Rust berbahasa Indonesia; harus dipindahkan).
+Katalog error disimpan sebagai kode stabil `SCREAMING_SNAKE_CASE` di `crates/em-core/src/error.rs` (mis. `MIC_MISSING`, `INPUT_IS_VIRTUAL_MIC`, `VIRTUAL_MIC_LOST`, `HELPER_STOPPED`, `TRANSLATE_FAILED`, `VOICE_UV_MISSING`, `VOICE_ENGINE_STOPPED`, `EXPORT_FAILED`, dan untuk provider `PROVIDER_AUTH`, `PROVIDER_QUOTA`, `PROVIDER_NETWORK`, `PROVIDER_UNSUPPORTED_LANG`, …). Backend mengirim kode + detail; teks pengguna berasal dari file i18n. Backend tidak boleh mengirim kalimat UI dalam bahasa tertentu (saat ini pesan Rust berbahasa Indonesia; harus dipindahkan).
 
 ### 7.4 Status disinkronkan
 - Status dari backend adalah satu-satunya sumber kebenaran (event `status`). UI tidak menyimpan salinan state yang bisa berbeda (contoh yang harus dihindari: `myLang` lokal di ControlPanel yang tidak sinkron dengan hotkey).

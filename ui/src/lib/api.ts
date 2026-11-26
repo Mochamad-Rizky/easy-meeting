@@ -4,11 +4,42 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 export type OutgoingMode = "off" | "text" | "voice";
 export type Lang = "id" | "en" | "ja";
 
+export type ErrorCode =
+  | "UNSUPPORTED_LANGUAGE"
+  | "AUDIO_OPEN"
+  | "MIC_FAILED"
+  | "MIC_MISSING"
+  | "INPUT_IS_VIRTUAL_MIC"
+  | "MIC_FORMAT_UNSUPPORTED"
+  | "MIC_NOT_ACTIVE"
+  | "VIRTUAL_MIC_LOST"
+  | "SESSION_START"
+  | "HELPER_STOPPED"
+  | "HELPER_ERROR"
+  | "TRANSLATE_FAILED"
+  | "VOICE_RECORDING_TOO_SHORT"
+  | "VOICE_RECORDING_TOO_LONG"
+  | "VOICE_SAVE_FAILED"
+  | "VOICE_REJECTED"
+  | "VOICE_NOT_READY"
+  | "VOICE_UV_MISSING"
+  | "VOICE_ENGINE_START"
+  | "VOICE_ENGINE_STOPPED"
+  | "VOICE_TEST_FAILED"
+  | "EXPORT_FAILED"
+  | "INTERNAL";
+
+/** Every backend error: a stable code (translated in the UI) and technical detail. */
+export interface AppError {
+  code: ErrorCode;
+  detail: string;
+}
+
 export type SessionState =
   | { state: "idle" }
   | { state: "connecting" }
   | { state: "live" }
-  | { state: "failed"; reason: string };
+  | { state: "failed"; error: AppError };
 
 export type VoiceSource = "system" | "clone";
 export type VoiceEngineState =
@@ -16,7 +47,7 @@ export type VoiceEngineState =
   | { state: "starting" }
   | { state: "needsVoice" }
   | { state: "ready" }
-  | { state: "failed"; reason: string };
+  | { state: "failed"; error: AppError };
 
 export interface VoiceSummary {
   source: VoiceSource;
@@ -34,19 +65,23 @@ export interface AppStatus {
   muted: boolean;
   myLang: Lang;
   theirLang: Lang;
-  lastError: string | null;
+  lastError: AppError | null;
   voice: VoiceSummary;
   pace: Pace;
 }
 
 export type Pace = "live" | "sentence";
 
+export type LineStatus = "partial" | "translating" | "done" | "failed" | "cancelled";
+
 export interface TranscriptLine {
   id: number;
   direction: "me" | "them";
   original: string;
   translated: string;
-  isFinal: boolean;
+  status: LineStatus;
+  /** Unix time (ms) the utterance started. */
+  atMs: number;
 }
 
 export const getStatus = () => invoke<AppStatus>("get_status");

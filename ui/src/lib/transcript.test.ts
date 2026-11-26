@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import { applyLine, toMarkdown } from "./transcript";
 import type { TranscriptLine } from "./api";
 
-const line = (id: number, original: string, isFinal = false): TranscriptLine => ({
+const line = (id: number, original: string, done = false): TranscriptLine => ({
   id,
   direction: "me",
   original,
   translated: original.toUpperCase(),
-  isFinal,
+  status: done ? "done" : "partial",
+  atMs: 0,
 });
 
 describe("applyLine", () => {

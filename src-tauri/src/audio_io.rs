@@ -1,5 +1,6 @@
 //! Real audio devices: microphone capture and the BlackHole virtual-mic output.
 
+use em_core::error::{AppError, ErrorCode};
 use std::thread::JoinHandle;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -24,7 +25,7 @@ pub fn find_output_device(name_contains: &str) -> Option<cpal::Device> {
 }
 
 pub fn default_input() -> anyhow::Result<cpal::Device> {
-    cpal::default_host().default_input_device().ok_or_else(|| anyhow::anyhow!("Mikrofon tidak ditemukan"))
+    cpal::default_host().default_input_device().ok_or_else(|| AppError::code(ErrorCode::MicMissing).into())
 }
 
 /// Virtual devices (BlackHole) must never be used as the mic: the app would
@@ -90,13 +91,13 @@ pub fn start_audio(
         let opened = (|| -> anyhow::Result<_> {
             let input = default_input()?;
             if is_virtual_mic(&input.to_string()) {
-                anyhow::bail!(
-                    "Input suara macOS adalah {input} — pilih mikrofon asli di System Settings → Sound → Input"
-                );
+                return Err(AppError::new(ErrorCode::InputIsVirtualMic, &input).into());
             }
             let in_cfg = input.default_input_config()?;
             if in_cfg.sample_format() != SampleFormat::F32 {
-                anyhow::bail!("Format mic {:?} belum didukung", in_cfg.sample_format());
+                return Err(
+                    AppError::new(ErrorCode::MicFormatUnsupported, format!("{:?}", in_cfg.sample_format())).into()
+                );
             }
             let in_ch = in_cfg.channels();
             let mic_hz = in_cfg.sample_rate();

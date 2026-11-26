@@ -28,7 +28,7 @@ function engineLabel(s: AppStatus["voice"]["engine"]): [string, string] {
     case "ready":
       return ["live", "Siap"];
     case "failed":
-      return ["fail", s.reason];
+      return ["fail", s.error.code];
   }
 }
 
@@ -62,7 +62,7 @@ export default function VoiceCard({
     try {
       return await f();
     } catch (e) {
-      onError(String(e));
+      onError(JSON.stringify(e));
       return undefined;
     }
   };

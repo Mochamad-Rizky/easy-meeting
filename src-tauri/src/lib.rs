@@ -57,7 +57,8 @@ pub fn run() {
             let blackhole_found = state.runtime.lock().blackhole_found;
             if blackhole_found {
                 if let Err(e) = state.ensure_engine(app.handle()) {
-                    state.runtime.lock().last_error = Some(format!("Gagal membuka audio: {e}"));
+                    state.runtime.lock().last_error =
+                        Some(em_core::error::AppError::from_anyhow(&e, em_core::error::ErrorCode::AudioOpen));
                 }
             }
             if let Err(e) = app.global_shortcut().register_multiple(shortcuts::SHORTCUTS) {

@@ -11,8 +11,9 @@ use em_core::audio::mixer::OutputMixer;
 use em_core::audio::pcm::i16_to_f32;
 use em_core::audio::resample::StreamResampler;
 use em_core::audio::CLONE_OUT_HZ;
+use em_core::error::{AppError, ErrorCode};
 use em_core::router::{OutgoingRouter, Routing};
-use em_core::transcript::{next_line_id, Direction, TranscriptLine};
+use em_core::transcript::{next_line_id, now_ms, Direction, LineStatus, TranscriptLine};
 use em_core::voice::queue::CloneQueue;
 use parking_lot::Mutex;
 use serde::Deserialize;
@@ -158,6 +159,7 @@ impl OutgoingSession {
         let events_task = tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
             let mut line_id = next_line_id();
+            let mut line_at: Option<u64> = None;
             let mut resamplers: HashMap<u32, StreamResampler> = HashMap::new();
             {
                 state.runtime.lock().session = SessionState::Live;
@@ -170,13 +172,15 @@ impl OutgoingSession {
                         let Some(ev) = ev else { break };
                         match ev {
                             SpeechEvent::Partial(text) => {
-                                let line = TranscriptLine { id: line_id, direction: Direction::Me, original: text, translated: String::new(), is_final: false };
+                                let at = *line_at.get_or_insert_with(now_ms);
+                                let line = TranscriptLine::new(line_id, Direction::Me, text, at);
                                 let _ = app.emit("transcript", &line);
                             }
                             SpeechEvent::Final(text) => {
                                 let id = line_id;
                                 line_id = next_line_id();
-                                let line = TranscriptLine { id, direction: Direction::Me, original: text.clone(), translated: "…".into(), is_final: false };
+                                let at = line_at.take().unwrap_or_else(now_ms);
+                                let line = TranscriptLine::new(id, Direction::Me, text.clone(), at).with(LineStatus::Translating, "");
                                 let _ = app.emit("transcript", &line);
                                 let (source, target) = {
                                     let r = router.lock();
@@ -191,18 +195,20 @@ impl OutgoingSession {
                                     let state = app2.state::<AppState>();
                                     match helper2.translate(&with_terminal_period(&text), &source, &target).await {
                                         Ok(translated) => {
-                                            let line = TranscriptLine { id, direction: Direction::Me, original: text, translated: translated.clone(), is_final: true };
-                                            let _ = app2.emit("transcript", &line);
                                             let current = state.cancel_epoch.load(Ordering::SeqCst) == epoch;
-                                            if current && router2.lock().decide().translation_to_output {
+                                            let to_output = router2.lock().decide().translation_to_output;
+                                            let status = if current { LineStatus::Done } else { LineStatus::Cancelled };
+                                            let line = TranscriptLine::new(id, Direction::Me, text, at).with(status, translated.clone());
+                                            let _ = app2.emit("transcript", &line);
+                                            if current && to_output {
                                                 speaker2.speak(translated);
                                             }
                                         }
                                         Err(e) => {
                                             tracing::warn!("translate failed: {e}");
-                                            let line = TranscriptLine { id, direction: Direction::Me, original: text, translated: "(gagal menerjemahkan)".into(), is_final: true };
+                                            let line = TranscriptLine::new(id, Direction::Me, text, at).with(LineStatus::Failed, "");
                                             let _ = app2.emit("transcript", &line);
-                                            state.runtime.lock().last_error = Some(e.to_string());
+                                            state.runtime.lock().last_error = Some(AppError::new(ErrorCode::TranslateFailed, e));
                                             publish(&app2, &state);
                                         }
                                     }
@@ -222,11 +228,11 @@ impl OutgoingSession {
                             }
                             SpeechEvent::Error(msg) => {
                                 tracing::warn!("helper: {msg}");
-                                state.runtime.lock().last_error = Some(msg);
+                                state.runtime.lock().last_error = Some(AppError::new(ErrorCode::HelperError, msg));
                                 publish(&app, &state);
                             }
                             SpeechEvent::Exited => {
-                                state.runtime.lock().session = SessionState::Failed { reason: "Helper Apple berhenti".into() };
+                                state.runtime.lock().session = SessionState::Failed { error: AppError::code(ErrorCode::HelperStopped) };
                                 publish(&app, &state);
                                 break;
                             }
