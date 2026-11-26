@@ -1,0 +1,111 @@
+/* Design tokens (docs/requirements/02-ui-ux-spec.md §3). Components use only these. */
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  --text-caption: 11px;
+  --lh-caption: 14px;
+  --text-footnote: 12px;
+  --lh-footnote: 16px;
+  --text-body: 13px;
+  --lh-body: 18px;
+  --text-headline: 15px;
+  --lh-headline: 20px;
+  --text-title: 20px;
+  --lh-title: 26px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --control-h: 24px;
+  --control-h-lg: 32px;
+  --radius-control: 6px;
+  --radius-group: 10px;
+  --radius-overlay: 14px;
+  --content-max: 640px;
+  --sidebar-w: 200px;
+
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms;
+  --dur-mid: 180ms;
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.18);
+
+  --bg-window: #ececec;
+  --bg-content: #ffffff;
+  --bg-sidebar: rgba(227, 227, 227, 0.86);
+  --bg-control: #ffffff;
+  --bg-control-pressed: #e5e5e5;
+  --bg-selected: rgba(0, 0, 0, 0.07);
+  --border: rgba(0, 0, 0, 0.1);
+  --text-primary: rgba(0, 0, 0, 0.85);
+  --text-secondary: rgba(0, 0, 0, 0.55);
+  --text-tertiary: rgba(0, 0, 0, 0.3);
+  --accent: #007aff;
+  --accent-text: #ffffff;
+  --focus-ring: rgba(0, 122, 255, 0.5);
+  --status-live: #1e7b34;
+  --status-warn: #b25000;
+  --status-danger: #d70015;
+  --status-ai: #8944ab;
+  --status-cloud: #0068a8;
+  --tint-warn: rgba(178, 80, 0, 0.08);
+  --tint-danger: rgba(215, 0, 21, 0.07);
+  --tint-info: rgba(0, 122, 255, 0.07);
+}
+
+@supports (color: AccentColor) {
+  :root {
+    --accent: AccentColor;
+    --accent-text: AccentColorText;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-window: #1e1e1e;
+    --bg-content: #282828;
+    --bg-sidebar: rgba(35, 35, 35, 0.86);
+    --bg-control: #3a3a3a;
+    --bg-control-pressed: #4a4a4a;
+    --bg-selected: rgba(255, 255, 255, 0.1);
+    --border: rgba(255, 255, 255, 0.1);
+    --text-primary: rgba(255, 255, 255, 0.85);
+    --text-secondary: rgba(255, 255, 255, 0.55);
+    --text-tertiary: rgba(255, 255, 255, 0.3);
+    --accent: #0a84ff;
+    --focus-ring: rgba(10, 132, 255, 0.6);
+    --status-live: #32d74b;
+    --status-warn: #ff9f0a;
+    --status-danger: #ff453a;
+    --status-ai: #bf5af2;
+    --status-cloud: #64d2ff;
+    --tint-warn: rgba(255, 159, 10, 0.12);
+    --tint-danger: rgba(255, 69, 58, 0.12);
+    --tint-info: rgba(10, 132, 255, 0.14);
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --border: rgba(0, 0, 0, 0.3);
+    --text-secondary: rgba(0, 0, 0, 0.75);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --border: rgba(255, 255, 255, 0.3);
+      --text-secondary: rgba(255, 255, 255, 0.75);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-mid: 0ms;
+  }
+}

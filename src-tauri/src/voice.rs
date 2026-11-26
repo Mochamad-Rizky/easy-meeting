@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager};
 use crate::commands::publish;
 use crate::state::AppState;
 
-pub const MIN_SAMPLE_SECS: f32 = 5.0;
+pub const MIN_SAMPLE_SECS: f32 = 8.0;
 pub const MAX_SAMPLE_SECS: f32 = 30.0;
 /// Sample rate the reference recording is stored at (model native rate).
 pub const REFERENCE_HZ: u32 = 24_000;
@@ -81,6 +81,11 @@ pub fn voice_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
 
 pub fn reference_paths(dir: &Path) -> (PathBuf, PathBuf) {
     (dir.join("reference.wav"), dir.join("reference.txt"))
+}
+
+/// True when a reference recording and its transcript exist.
+pub fn has_reference(app: &AppHandle) -> bool {
+    voice_dir(app).map(|d| reference_paths(&d)).is_ok_and(|(w, t)| w.is_file() && t.is_file())
 }
 
 /// Dev layout: the sidecar project sits next to src-tauri in the repo.
@@ -261,8 +266,8 @@ mod tests {
 
     #[test]
     fn sample_length_rules() {
-        assert!(validate_sample(4.9).is_err());
-        assert!(validate_sample(5.0).is_ok());
+        assert!(validate_sample(7.9).is_err());
+        assert!(validate_sample(8.0).is_ok());
         assert!(validate_sample(30.0).is_ok());
         assert!(validate_sample(30.1).is_err());
     }
@@ -277,8 +282,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("em-voice-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(save_reference(&dir, &vec![0.1; 48_000 * 3], 48_000, "x").is_err());
-        let secs = save_reference(&dir, &vec![0.1; 48_000 * 8], 48_000, " hello ").unwrap();
-        assert!((secs - 8.0).abs() < 0.3, "{secs}");
+        let secs = save_reference(&dir, &vec![0.1; 48_000 * 9], 48_000, " hello ").unwrap();
+        assert!((secs - 9.0).abs() < 0.3, "{secs}");
         let (wav, txt) = reference_paths(&dir);
         assert_eq!(hound::WavReader::open(&wav).unwrap().spec().sample_rate, 24_000);
         assert_eq!(std::fs::read_to_string(&txt).unwrap(), "hello");

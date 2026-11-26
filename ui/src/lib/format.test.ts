@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { exportStem, formatAccelerator, formatClock, formatDecimal } from "./format";
+
+describe("format", () => {
+  it("clock", () => {
+    expect(formatClock(9_400)).toBe("0:09");
+    expect(formatClock(65_000)).toBe("1:05");
+    expect(formatClock(3_725_000)).toBe("1:02:05");
+  });
+  it("decimal follows locale", () => {
+    expect(formatDecimal(0.83, "id")).toBe("0,8");
+    expect(formatDecimal(0.83, "en")).toBe("0.8");
+  });
+  it("export stem is local date and time", () => {
+    expect(exportStem(new Date(2026, 10, 26, 14, 2))).toBe("easy-meeting-2026-11-26-1402");
+  });
+  it("accelerators use mac symbols", () => {
+    expect(formatAccelerator("Control+Alt+M")).toBe("⌃⌥M");
+    expect(formatAccelerator("Control+Alt+Digit1")).toBe("⌃⌥1");
+  });
+});

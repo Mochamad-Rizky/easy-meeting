@@ -15,6 +15,7 @@
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",
     "@tauri-apps/plugin-global-shortcut": "^2.4.1",
+    "lucide-react": "1.75.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

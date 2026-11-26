@@ -18,13 +18,17 @@ pub struct AppStatus {
     pub input_device: Option<String>,
     pub speaker_warning: bool,
     pub session: SessionState,
+    /// What actually happens now (idle, no virtual mic or same language override the choice).
     pub mode: OutgoingMode,
+    /// What the user selected.
+    pub chosen_mode: OutgoingMode,
     pub muted: bool,
     pub my_lang: String,
     pub their_lang: String,
     pub last_error: Option<AppError>,
     pub voice: VoiceSummary,
     pub pace: Pace,
+    pub session_started_ms: Option<u64>,
 }
 
 pub fn build_status(rt: &RuntimeStatus, router: &OutgoingRouter, voice: &VoiceSummary, pace: Pace) -> AppStatus {
@@ -34,12 +38,14 @@ pub fn build_status(rt: &RuntimeStatus, router: &OutgoingRouter, voice: &VoiceSu
         speaker_warning: rt.speaker_warning,
         session: rt.session.clone(),
         mode: router.effective_mode(),
+        chosen_mode: router.mode,
         muted: router.muted,
         my_lang: router.my_lang.clone(),
         their_lang: router.their_lang.clone(),
         last_error: rt.last_error.clone(),
         voice: voice.clone(),
         pace,
+        session_started_ms: rt.session_started_ms,
     }
 }
 
@@ -102,6 +108,9 @@ pub async fn start_session(app: AppHandle, state: State<'_, AppState>, cfg: Sess
     match started {
         Ok(sess) => {
             *slot = Some(sess);
+            if state.settings.lock().overlay.show_on_session_start {
+                let _ = set_overlay_visible(app.clone(), true);
+            }
             Ok(publish(&app, &state))
         }
         Err(e) => {
@@ -125,7 +134,11 @@ pub async fn stop_session(app: AppHandle, state: State<'_, AppState>) -> AppResu
     }
     state.router.lock().session_active = false;
     state.cancel_translation();
-    state.runtime.lock().session = SessionState::Idle;
+    {
+        let mut rt = state.runtime.lock();
+        rt.session = SessionState::Idle;
+        rt.session_started_ms = None;
+    }
     Ok(publish(&app, &state))
 }
 
@@ -194,7 +207,9 @@ pub fn start_voice_engine(app: AppHandle, state: State<'_, AppState>) -> AppResu
 pub fn set_voice_source(app: AppHandle, state: State<'_, AppState>, source: VoiceSource) -> AppResult<AppStatus> {
     state.voice.lock().source = source;
     state.update_settings(|s| s.voice_source = source);
-    if source == VoiceSource::Clone {
+    // Only auto-start when a voice was recorded before: the model is then already
+    // downloaded. A first start (≈4 GB) needs explicit consent (FR-VOI-3).
+    if source == VoiceSource::Clone && voice::has_reference(&app) {
         voice::start_engine(&app, &state.voice)?;
     }
     // Switching voices mid-utterance: drop what is queued in the old voice.
@@ -257,6 +272,48 @@ pub async fn stop_voice_recording(app: AppHandle, state: State<'_, AppState>, sc
     Ok(seconds)
 }
 
+/// Delete the reference recording (FR-VOI-8). Translations fall back to the system voice.
+#[tauri::command]
+pub fn delete_voice(app: AppHandle, state: State<'_, AppState>) -> AppResult<AppStatus> {
+    let dir = voice::voice_dir(&app).or_code(ErrorCode::Internal)?;
+    let (wav, txt) = voice::reference_paths(&dir);
+    for f in [wav, txt] {
+        if f.exists() {
+            std::fs::remove_file(&f).or_code(ErrorCode::Internal)?;
+        }
+    }
+    {
+        let mut v = state.voice.lock();
+        v.enrolled = false;
+        if v.engine == voice::VoiceEngineState::Ready {
+            // The sidecar still holds the old voice in memory; restart it clean.
+            v.kill();
+        }
+    }
+    state.cancel_translation();
+    Ok(publish(&app, &state))
+}
+
+/// Stop the voice engine to free its memory (FR-VOI-9).
+#[tauri::command]
+pub fn stop_voice_engine(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
+    state.voice.lock().kill();
+    state.cancel_translation();
+    publish(&app, &state)
+}
+
+/// Play the saved reference recording on the Mac's speakers.
+#[tauri::command]
+pub fn play_reference(app: AppHandle) -> AppResult<()> {
+    let dir = voice::voice_dir(&app).or_code(ErrorCode::Internal)?;
+    let (wav, _) = voice::reference_paths(&dir);
+    if !wav.is_file() {
+        return Err(AppError::code(ErrorCode::VoiceNotReady));
+    }
+    std::process::Command::new("afplay").arg(&wav).spawn().or_code(ErrorCode::Internal)?;
+    Ok(())
+}
+
 /// Speak `text` with the cloned voice on the Mac's speakers (not into the meeting).
 #[tauri::command]
 pub async fn test_voice(state: State<'_, AppState>, text: String, lang: String) -> AppResult<()> {
@@ -300,26 +357,177 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 pub fn update_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> Settings {
     let saved = state.update_settings(|s| *s = settings);
     state.router.lock().passthrough_when_idle = saved.passthrough_when_idle;
+    apply_overlay_settings(&app, &saved);
     let _ = app.emit("settings", &saved);
     publish(&app, &state);
     saved
 }
 
-pub fn transcript_file_name(unix_secs: u64) -> String {
-    format!("transkrip-{unix_secs}.md")
+/// Only letters, digits, '-' and '_' survive; empty → "easy-meeting".
+pub fn safe_file_stem(stem: &str) -> String {
+    let s: String = stem.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(80).collect();
+    if s.is_empty() {
+        "easy-meeting".into()
+    } else {
+        s
+    }
 }
 
-/// Save the transcript markdown under ~/Documents/Easy Meeting and return the path.
-#[tauri::command]
-pub fn export_transcript(app: AppHandle, markdown: String) -> AppResult<String> {
+fn transcripts_dir(app: &AppHandle) -> AppResult<std::path::PathBuf> {
     use tauri::Manager;
-    let dir = app.path().document_dir().or_code(ErrorCode::ExportFailed)?.join("Easy Meeting");
+    Ok(app.path().document_dir().or_code(ErrorCode::ExportFailed)?.join("Easy Meeting"))
+}
+
+/// Save an exported transcript under ~/Documents/Easy Meeting and return its path.
+/// The UI renders the content (Markdown, plain text or SRT) and picks the file stem.
+#[tauri::command]
+pub fn export_transcript(app: AppHandle, content: String, stem: String, extension: String) -> AppResult<String> {
+    if !["md", "txt", "srt"].contains(&extension.as_str()) {
+        return Err(AppError::new(ErrorCode::ExportFailed, format!("unsupported extension {extension}")));
+    }
+    let dir = transcripts_dir(&app)?;
     std::fs::create_dir_all(&dir).or_code(ErrorCode::ExportFailed)?;
-    let secs =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
-    let path = dir.join(transcript_file_name(secs));
-    std::fs::write(&path, markdown).or_code(ErrorCode::ExportFailed)?;
+    let mut path = dir.join(format!("{}.{extension}", safe_file_stem(&stem)));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{}-{n}.{extension}", safe_file_stem(&stem)));
+        n += 1;
+    }
+    std::fs::write(&path, content).or_code(ErrorCode::ExportFailed)?;
     Ok(path.display().to_string())
+}
+
+/// Folders the UI may open in Finder.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Folder {
+    Data,
+    Logs,
+    Voice,
+    Transcripts,
+}
+
+fn folder_path(app: &AppHandle, f: Folder) -> AppResult<std::path::PathBuf> {
+    use tauri::Manager;
+    let p = app.path();
+    Ok(match f {
+        Folder::Data => p.app_data_dir().or_code(ErrorCode::Internal)?,
+        Folder::Logs => p.app_log_dir().or_code(ErrorCode::Internal)?,
+        Folder::Voice => voice::voice_dir(&app.clone()).or_code(ErrorCode::Internal)?,
+        Folder::Transcripts => transcripts_dir(app)?,
+    })
+}
+
+#[tauri::command]
+pub fn open_folder(app: AppHandle, folder: Folder) -> AppResult<()> {
+    let dir = folder_path(&app, folder)?;
+    std::fs::create_dir_all(&dir).or_code(ErrorCode::Internal)?;
+    std::process::Command::new("open").arg(&dir).spawn().or_code(ErrorCode::Internal)?;
+    Ok(())
+}
+
+/// Select an exported file in Finder. Only files inside our transcript folder.
+#[tauri::command]
+pub fn reveal_export(app: AppHandle, path: String) -> AppResult<()> {
+    let base = transcripts_dir(&app)?;
+    let p = std::path::PathBuf::from(&path);
+    if !p.starts_with(&base) || path.contains("..") {
+        return Err(AppError::new(ErrorCode::Internal, "path outside the transcript folder"));
+    }
+    std::process::Command::new("open").arg("-R").arg(&p).spawn().or_code(ErrorCode::Internal)?;
+    Ok(())
+}
+
+/// System Settings panes the UI links to (FR-ONB-3).
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SettingsPane {
+    Microphone,
+    AudioCapture,
+    Sound,
+    LanguageRegion,
+    SpokenContent,
+}
+
+pub fn settings_pane_url(p: SettingsPane) -> &'static str {
+    match p {
+        SettingsPane::Microphone => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+        SettingsPane::AudioCapture => "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture",
+        SettingsPane::Sound => "x-apple.systempreferences:com.apple.Sound-Settings.extension",
+        SettingsPane::LanguageRegion => "x-apple.systempreferences:com.apple.Localization-Settings.extension",
+        SettingsPane::SpokenContent => "x-apple.systempreferences:com.apple.Accessibility-Settings.extension",
+    }
+}
+
+#[tauri::command]
+pub fn open_system_settings(pane: SettingsPane) -> AppResult<()> {
+    std::process::Command::new("open").arg(settings_pane_url(pane)).spawn().or_code(ErrorCode::Internal)?;
+    Ok(())
+}
+
+fn command_output(cmd: &str, args: &[&str]) -> String {
+    std::process::Command::new(cmd)
+        .args(args)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Text for bug reports (FR-SET-5): versions and status, plus recent log lines.
+/// Logs never contain speech text or keys.
+#[tauri::command]
+pub fn get_diagnostics(app: AppHandle, state: State<'_, AppState>) -> String {
+    use tauri::Manager;
+    let st = current_status(&state);
+    let log_tail = app
+        .path()
+        .app_log_dir()
+        .ok()
+        .and_then(|d| std::fs::read_to_string(d.join("app.log")).ok())
+        .map(|s| {
+            let lines: Vec<&str> = s.lines().collect();
+            lines[lines.len().saturating_sub(200)..].join("\n")
+        })
+        .unwrap_or_default();
+    format!(
+        "Easy Meeting {}\nmacOS {} ({})\nChip: {}\nVirtual mic: {}\nInput: {}\nSession: {:?}\nMode: {:?} muted={}\nLanguages: {} -> {}\nVoice: {:?} engine={:?} enrolled={}\nLast error: {:?}\n\n--- log (last 200 lines) ---\n{}",
+        app.package_info().version,
+        command_output("sw_vers", &["-productVersion"]),
+        command_output("sw_vers", &["-buildVersion"]),
+        command_output("sysctl", &["-n", "machdep.cpu.brand_string"]),
+        if st.blackhole_found { "BlackHole 2ch found" } else { "not found" },
+        st.input_device.as_deref().unwrap_or("none"),
+        st.session,
+        st.mode,
+        st.muted,
+        st.my_lang,
+        st.their_lang,
+        st.voice.source,
+        st.voice.engine,
+        st.voice.enrolled,
+        st.last_error,
+        log_tail
+    )
+}
+
+/// Show or hide the subtitle overlay (FR-OVL-6).
+#[tauri::command]
+pub fn set_overlay_visible(app: AppHandle, visible: bool) -> AppResult<()> {
+    use tauri::Manager;
+    let win = app.get_webview_window("overlay").or_code(ErrorCode::Internal)?;
+    if visible { win.show() } else { win.hide() }.or_code(ErrorCode::Internal)
+}
+
+/// Apply overlay window settings that live outside the webview.
+pub fn apply_overlay_settings(app: &AppHandle, s: &Settings) {
+    use tauri::Manager;
+    let Some(win) = app.get_webview_window("overlay") else { return };
+    if let Err(e) = win.set_content_protected(s.overlay.hide_from_screen_share) {
+        tracing::warn!("overlay content protection: {e}");
+    }
+    if let Err(e) = win.set_ignore_cursor_events(s.overlay.click_through) {
+        tracing::warn!("overlay click-through: {e}");
+    }
 }
 
 #[cfg(test)]
@@ -359,7 +567,22 @@ mod tests {
     }
 
     #[test]
-    fn transcript_file_name_uses_timestamp() {
-        assert_eq!(transcript_file_name(1_764_115_200), "transkrip-1764115200.md");
+    fn file_stems_are_sanitized() {
+        assert_eq!(safe_file_stem("easy-meeting-2026-11-26-1402"), "easy-meeting-2026-11-26-1402");
+        assert_eq!(safe_file_stem("../../etc/passwd"), "etcpasswd");
+        assert_eq!(safe_file_stem("///"), "easy-meeting");
+    }
+
+    #[test]
+    fn settings_panes_are_system_settings_urls() {
+        for p in [
+            SettingsPane::Microphone,
+            SettingsPane::AudioCapture,
+            SettingsPane::Sound,
+            SettingsPane::LanguageRegion,
+            SettingsPane::SpokenContent,
+        ] {
+            assert!(settings_pane_url(p).starts_with("x-apple.systempreferences:"));
+        }
     }
 }

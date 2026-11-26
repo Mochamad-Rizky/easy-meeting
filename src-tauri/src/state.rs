@@ -31,6 +31,8 @@ pub struct RuntimeStatus {
     pub speaker_warning: bool,
     pub session: SessionState,
     pub last_error: Option<AppError>,
+    /// Unix ms when the running session went live (for the session timer).
+    pub session_started_ms: Option<u64>,
 }
 
 pub struct AppState {

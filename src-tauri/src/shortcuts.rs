@@ -1,7 +1,8 @@
 //! Global hotkeys (Control+Option+key) so the user can switch modes while Zoom is focused.
 
 use em_core::router::OutgoingMode;
-use tauri::{AppHandle, Manager, Wry};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, Wry};
 use tauri_plugin_global_shortcut::{Code, Shortcut, ShortcutState};
 
 use crate::commands;
@@ -31,23 +32,41 @@ pub fn action_for(code: Code) -> Option<Action> {
     })
 }
 
+/// Shown briefly on the overlay: the user is looking at the meeting, not at us (FR-KEY-3).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Notice {
+    pub kind: &'static str,
+    pub value: String,
+}
+
 fn run_action(app: &AppHandle, action: Action) {
     let state = app.state::<AppState>();
-    match action {
+    let notice = match action {
         Action::Mode(m) => {
-            commands::set_mode(app.clone(), state, m);
+            let st = commands::set_mode(app.clone(), state, m);
+            Notice {
+                kind: "mode",
+                value: serde_json::to_value(st.mode)
+                    .ok()
+                    .and_then(|v| v.as_str().map(String::from))
+                    .unwrap_or_default(),
+            }
         }
         Action::ToggleMute => {
             let muted = !state.router.lock().muted;
             commands::set_muted(app.clone(), state, muted);
+            Notice { kind: "mute", value: if muted { "on" } else { "off" }.into() }
         }
         Action::Cancel => {
             commands::cancel_playback(app.clone(), state);
+            Notice { kind: "cancel", value: String::new() }
         }
         Action::ToggleMyLang => {
-            commands::toggle_my_lang(app.clone(), state);
+            let st = commands::toggle_my_lang(app.clone(), state);
+            Notice { kind: "lang", value: st.my_lang }
         }
-    }
+    };
+    let _ = app.emit("notice", &notice);
 }
 
 pub fn plugin() -> tauri::plugin::TauriPlugin<Wry> {

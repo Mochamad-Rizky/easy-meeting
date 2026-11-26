@@ -15,14 +15,18 @@
       {
         "label": "main",
         "title": "Easy Meeting",
-        "width": 720,
-        "height": 560
+        "width": 880,
+        "height": 620,
+        "minWidth": 760,
+        "minHeight": 540,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       },
       {
         "label": "overlay",
         "title": "Easy Meeting Overlay",
         "width": 900,
-        "height": 160,
+        "height": 168,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,
@@ -30,7 +34,10 @@
         "resizable": true,
         "visibleOnAllWorkspaces": true,
         "shadow": false,
-        "acceptFirstMouse": true
+        "acceptFirstMouse": true,
+        "minWidth": 480,
+        "minHeight": 96,
+        "contentProtected": true
       }
     ],
     "security": {

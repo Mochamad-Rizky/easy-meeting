@@ -61,13 +61,17 @@ export interface AppStatus {
   inputDevice: string | null;
   speakerWarning: boolean;
   session: SessionState;
+  /** Effective mode right now. */
   mode: OutgoingMode;
+  /** Mode the user selected (shown in the control). */
+  chosenMode: OutgoingMode;
   muted: boolean;
   myLang: Lang;
   theirLang: Lang;
   lastError: AppError | null;
   voice: VoiceSummary;
   pace: Pace;
+  sessionStartedMs: number | null;
 }
 
 export type Pace = "live" | "sentence";
@@ -84,12 +88,19 @@ export interface TranscriptLine {
   atMs: number;
 }
 
+export interface Notice {
+  kind: "mode" | "mute" | "cancel" | "lang";
+  value: string;
+}
+
 export const getStatus = () => invoke<AppStatus>("get_status");
 
 export const onStatus = (cb: (s: AppStatus) => void): Promise<UnlistenFn> =>
   listen<AppStatus>("status", (e) => cb(e.payload));
 export const onTranscript = (cb: (l: TranscriptLine) => void): Promise<UnlistenFn> =>
   listen<TranscriptLine>("transcript", (e) => cb(e.payload));
+export const onNotice = (cb: (n: Notice) => void): Promise<UnlistenFn> =>
+  listen<Notice>("notice", (e) => cb(e.payload));
 
 export const startSession = (myLang: Lang, theirLang: Lang) =>
   invoke<AppStatus>("start_session", { cfg: { myLang, theirLang } });
@@ -98,20 +109,39 @@ export const setMode = (mode: OutgoingMode) => invoke<AppStatus>("set_mode", { m
 export const setMuted = (muted: boolean) => invoke<AppStatus>("set_muted", { muted });
 export const cancelPlayback = () => invoke<AppStatus>("cancel_playback");
 export const toggleMyLang = () => invoke<AppStatus>("toggle_my_lang");
-export const exportTranscript = (markdown: string) => invoke<string>("export_transcript", { markdown });
+export const setPace = (pace: Pace) => invoke<AppStatus>("set_pace", { pace });
 
-export const LANG_LABEL: Record<Lang, string> = { id: "Indonesia", en: "Inggris", ja: "Jepang" };
-export const LANG_FLAG: Record<Lang, string> = { id: "🇮🇩", en: "🇬🇧", ja: "🇯🇵" };
-export const MODE_LABEL: Record<OutgoingMode, string> = { off: "Mati", text: "Teks", voice: "Suara" };
+export type ExportFormat = "md" | "txt" | "srt";
+export const exportTranscript = (content: string, stem: string, extension: ExportFormat) =>
+  invoke<string>("export_transcript", { content, stem, extension });
+export const revealExport = (path: string) => invoke<void>("reveal_export", { path });
+
+export type Folder = "data" | "logs" | "voice" | "transcripts";
+export const openFolder = (folder: Folder) => invoke<void>("open_folder", { folder });
+export type SettingsPane = "microphone" | "audioCapture" | "sound" | "languageRegion" | "spokenContent";
+export const openSystemSettings = (pane: SettingsPane) => invoke<void>("open_system_settings", { pane });
+export const getDiagnostics = () => invoke<string>("get_diagnostics");
+export const setOverlayVisible = (visible: boolean) => invoke<void>("set_overlay_visible", { visible });
 
 export const startVoiceEngine = () => invoke<AppStatus>("start_voice_engine");
+export const stopVoiceEngine = () => invoke<AppStatus>("stop_voice_engine");
 export const setVoiceSource = (source: VoiceSource) => invoke<AppStatus>("set_voice_source", { source });
 export const startVoiceRecording = () => invoke<AppStatus>("start_voice_recording");
 export const cancelVoiceRecording = () => invoke<AppStatus>("cancel_voice_recording");
 export const stopVoiceRecording = (script: string) => invoke<number>("stop_voice_recording", { script });
 export const testVoice = (text: string, lang: Lang) => invoke<void>("test_voice", { text, lang });
-export const setPace = (pace: Pace) => invoke<AppStatus>("set_pace", { pace });
-export const PACE_LABEL: Record<Pace, string> = { live: "Langsung", sentence: "Per kalimat" };
+export const deleteVoice = () => invoke<AppStatus>("delete_voice");
+export const playReference = () => invoke<void>("play_reference");
+
+/** True when `e` is an error object sent by the backend. */
+export function isAppError(e: unknown): e is AppError {
+  return typeof e === "object" && e !== null && "code" in e && "detail" in e;
+}
+
+/** Normalise anything thrown by `invoke` into an AppError. */
+export function toAppError(e: unknown): AppError {
+  return isAppError(e) ? e : { code: "INTERNAL", detail: String(e) };
+}
 
 export interface OverlaySettings {
   textSize: "s" | "m" | "l" | "xl";

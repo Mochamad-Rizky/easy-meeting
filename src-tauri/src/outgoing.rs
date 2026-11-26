@@ -162,7 +162,9 @@ impl OutgoingSession {
             let mut line_at: Option<u64> = None;
             let mut resamplers: HashMap<u32, StreamResampler> = HashMap::new();
             {
-                state.runtime.lock().session = SessionState::Live;
+                let mut rt = state.runtime.lock();
+                rt.session = SessionState::Live;
+                rt.session_started_ms = Some(now_ms());
             }
             publish(&app, &state);
             loop {

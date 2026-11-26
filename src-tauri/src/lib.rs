@@ -48,6 +48,7 @@ pub fn run() {
                 None => (Default::default(), em_core::settings::LoadOutcome::Missing),
             };
             tracing::info!("settings: {outcome:?}");
+            commands::apply_overlay_settings(app.handle(), &settings);
             app.manage(AppState::new(settings, settings_path));
             position_overlay(app);
             let state = app.state::<AppState>();
@@ -59,6 +60,16 @@ pub fn run() {
                 if let Err(e) = state.ensure_engine(app.handle()) {
                     state.runtime.lock().last_error =
                         Some(em_core::error::AppError::from_anyhow(&e, em_core::error::ErrorCode::AudioOpen));
+                }
+            }
+            {
+                let has_voice = voice::has_reference(app.handle());
+                let clone_chosen = state.voice.lock().source == voice::VoiceSource::Clone;
+                state.voice.lock().enrolled = has_voice;
+                if clone_chosen && has_voice {
+                    if let Err(e) = voice::start_engine(app.handle(), &state.voice) {
+                        tracing::warn!("voice engine autostart: {e}");
+                    }
                 }
             }
             if let Err(e) = app.global_shortcut().register_multiple(shortcuts::SHORTCUTS) {
@@ -84,6 +95,14 @@ pub fn run() {
             commands::test_voice,
             commands::get_settings,
             commands::update_settings,
+            commands::open_folder,
+            commands::reveal_export,
+            commands::open_system_settings,
+            commands::get_diagnostics,
+            commands::set_overlay_visible,
+            commands::delete_voice,
+            commands::stop_voice_engine,
+            commands::play_reference,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Easy Meeting")
