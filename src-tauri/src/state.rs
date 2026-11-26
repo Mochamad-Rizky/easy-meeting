@@ -1,9 +1,11 @@
 //! Shared application state.
 
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use em_core::apple::helper::AppleHelper;
 use em_core::router::{OutgoingMode, OutgoingRouter};
-use em_core::secrets::SecretStore;
 use parking_lot::Mutex;
 use serde::Serialize;
 
@@ -14,11 +16,10 @@ pub enum SessionState {
     Idle,
     Connecting,
     Live,
-    Reconnecting { attempt: u32 },
     Failed { reason: String },
 }
 
-/// Non-secret runtime facts shown in the UI.
+/// Runtime facts shown in the UI.
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeStatus {
     pub blackhole_found: bool,
@@ -28,57 +29,52 @@ pub struct RuntimeStatus {
     pub last_error: Option<String>,
 }
 
-/// Reads the underlying store once, then serves from memory (status is
-/// published often; the key only changes through this app).
-pub struct CachedSecret {
-    inner: Box<dyn SecretStore>,
-    cache: Mutex<Option<Option<String>>>,
-}
-
-impl CachedSecret {
-    pub fn new(inner: Box<dyn SecretStore>) -> Self {
-        Self { inner, cache: Mutex::new(None) }
-    }
-}
-
-impl SecretStore for CachedSecret {
-    fn get(&self) -> anyhow::Result<Option<String>> {
-        let mut c = self.cache.lock();
-        if let Some(v) = c.as_ref() {
-            return Ok(v.clone());
-        }
-        let v = self.inner.get()?;
-        *c = Some(v.clone());
-        Ok(v)
-    }
-    fn set(&self, value: &str) -> anyhow::Result<()> {
-        self.inner.set(value)?;
-        *self.cache.lock() = Some(Some(value.to_string()));
-        Ok(())
-    }
-    fn delete(&self) -> anyhow::Result<()> {
-        self.inner.delete()?;
-        *self.cache.lock() = Some(None);
-        Ok(())
-    }
-}
-
 pub struct AppState {
-    pub secret: CachedSecret,
     pub runtime: Mutex<RuntimeStatus>,
     pub router: Arc<Mutex<OutgoingRouter>>,
     pub session: tokio::sync::Mutex<Option<crate::outgoing::OutgoingSession>>,
     /// Persistent audio (mic + BlackHole); outlives sessions for passthrough.
     pub engine: Mutex<Option<crate::engine::AudioEngine>>,
-    /// Drops the rest of a cancelled translated utterance.
-    pub gate: Arc<em_core::playback::PlaybackGate>,
+    /// Apple helper of the running session.
+    pub helper: Mutex<Option<Arc<AppleHelper>>>,
+    /// Bumped on cancel: translations started before it are never spoken.
+    pub cancel_epoch: AtomicU64,
+    /// System-voice requests whose audio may still play.
+    pub system_speech: Mutex<HashSet<u64>>,
     /// Voice-clone engine and the user's chosen voice source.
     pub voice: Mutex<crate::voice::VoiceRuntime>,
     /// Clone speech queue of the running session.
     pub clone_queue: Mutex<Option<em_core::voice::queue::CloneQueue>>,
 }
 
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AppState {
+    pub fn new() -> Self {
+        Self {
+            runtime: Mutex::new(RuntimeStatus::default()),
+            router: Arc::new(Mutex::new(OutgoingRouter {
+                mode: OutgoingMode::Voice,
+                muted: false,
+                my_lang: "id".into(),
+                their_lang: "ja".into(),
+                blackhole_available: false,
+                session_active: false,
+            })),
+            session: tokio::sync::Mutex::new(None),
+            engine: Mutex::new(None),
+            helper: Mutex::new(None),
+            cancel_epoch: AtomicU64::new(0),
+            system_speech: Mutex::new(HashSet::new()),
+            voice: Mutex::new(crate::voice::VoiceRuntime::default()),
+            clone_queue: Mutex::new(None),
+        }
+    }
+
     /// Refresh device facts shown in the UI and used by the router.
     pub fn apply_probe(&self, p: &crate::audio_io::DeviceProbe) {
         {
@@ -90,11 +86,16 @@ impl AppState {
         self.router.lock().blackhole_available = p.blackhole_found;
     }
 
-    /// Stop translated audio now and drop the rest of the utterance still streaming in.
+    /// Stop translated speech now: queued clone sentences, system voice, buffered
+    /// audio, and translations still in flight.
     pub fn cancel_translation(&self) {
-        self.gate.cancel(std::time::Instant::now());
+        self.cancel_epoch.fetch_add(1, Ordering::SeqCst);
         if let Some(q) = self.clone_queue.lock().as_ref() {
             q.cancel();
+        }
+        self.system_speech.lock().clear();
+        if let Some(h) = self.helper.lock().as_ref() {
+            h.cancel_speak();
         }
         if let Some(e) = self.engine.lock().as_ref() {
             e.mixer.cancel_translation();
@@ -117,56 +118,19 @@ impl AppState {
         }
         Ok(())
     }
-
-    pub fn new(secret: Box<dyn SecretStore>) -> Self {
-        Self {
-            secret: CachedSecret::new(secret),
-            runtime: Mutex::new(RuntimeStatus::default()),
-            router: Arc::new(Mutex::new(OutgoingRouter {
-                mode: OutgoingMode::Voice,
-                muted: false,
-                my_lang: "id".into(),
-                their_lang: "ja".into(),
-                blackhole_available: false,
-                session_active: false,
-            })),
-            session: tokio::sync::Mutex::new(None),
-            engine: Mutex::new(None),
-            gate: Arc::new(em_core::playback::PlaybackGate::default()),
-            voice: Mutex::new(crate::voice::VoiceRuntime::default()),
-            clone_queue: Mutex::new(None),
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use em_core::secrets::{MemorySecret, SecretStore};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-
-    struct Counting(Arc<AtomicUsize>, MemorySecret);
-    impl SecretStore for Counting {
-        fn get(&self) -> anyhow::Result<Option<String>> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            self.1.get()
-        }
-        fn set(&self, v: &str) -> anyhow::Result<()> { self.1.set(v) }
-        fn delete(&self) -> anyhow::Result<()> { self.1.delete() }
-    }
 
     #[test]
-    fn cached_secret_reads_inner_once() {
-        let n = Arc::new(AtomicUsize::new(0));
-        let c = CachedSecret::new(Box::new(Counting(n.clone(), MemorySecret::default())));
-        assert_eq!(c.get().unwrap(), None);
-        assert_eq!(c.get().unwrap(), None);
-        assert_eq!(n.load(Ordering::SeqCst), 1);
-        c.set("abc").unwrap();
-        assert_eq!(c.get().unwrap().as_deref(), Some("abc"));
-        c.delete().unwrap();
-        assert_eq!(c.get().unwrap(), None);
-        assert_eq!(n.load(Ordering::SeqCst), 1);
+    fn cancel_bumps_epoch_and_clears_system_speech() {
+        let s = AppState::new();
+        s.system_speech.lock().insert(5);
+        let before = s.cancel_epoch.load(Ordering::SeqCst);
+        s.cancel_translation();
+        assert_eq!(s.cancel_epoch.load(Ordering::SeqCst), before + 1);
+        assert!(s.system_speech.lock().is_empty());
     }
 }

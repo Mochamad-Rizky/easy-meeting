@@ -13,7 +13,7 @@ pub enum OutgoingMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Routing {
     pub mic_to_output: bool,
-    pub mic_to_gemini: bool,
+    pub mic_to_translator: bool,
     pub translation_to_output: bool,
 }
 
@@ -31,7 +31,7 @@ pub struct OutgoingRouter {
 
 impl OutgoingRouter {
     pub fn decide(&self) -> Routing {
-        let r = |o, g, t| Routing { mic_to_output: o, mic_to_gemini: g, translation_to_output: t };
+        let r = |o, g, t| Routing { mic_to_output: o, mic_to_translator: g, translation_to_output: t };
         if self.muted {
             return r(false, false, false);
         }
@@ -83,7 +83,7 @@ mod tests {
         OutgoingRouter { mode, muted, my_lang: my.into(), their_lang: their.into(), blackhole_available: bh, session_active: true }
     }
     fn rt(o: bool, g: bool, t: bool) -> Routing {
-        Routing { mic_to_output: o, mic_to_gemini: g, translation_to_output: t }
+        Routing { mic_to_output: o, mic_to_translator: g, translation_to_output: t }
     }
 
     #[test]

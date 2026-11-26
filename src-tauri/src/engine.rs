@@ -7,7 +7,8 @@ use em_core::audio::chunker::Chunker;
 use em_core::audio::mixer::OutputMixer;
 use em_core::audio::pcm::f32_to_i16;
 use em_core::audio::resample::StreamResampler;
-use em_core::audio::{CHUNK_SAMPLES, GEMINI_IN_HZ};
+use em_core::apple::helper::AppleHelper;
+use em_core::audio::{CHUNK_SAMPLES, HELPER_IN_HZ};
 use em_core::router::OutgoingRouter;
 use parking_lot::Mutex;
 use tauri::{AppHandle, Manager};
@@ -18,14 +19,15 @@ use crate::commands::publish;
 use crate::outgoing::route_mic_block;
 use crate::state::AppState;
 
-pub type GeminiSlot = Arc<Mutex<Option<mpsc::Sender<Vec<i16>>>>>;
+/// Where translated-mic audio goes while a session runs (the Apple helper).
+pub type AudioSink = Arc<Mutex<Option<Arc<AppleHelper>>>>;
 
 pub struct AudioEngine {
     streams: AudioStreams,
     pub mixer: OutputMixer,
     pub out_hz: u32,
     pub blackhole: bool,
-    pub gemini: GeminiSlot,
+    pub sink: AudioSink,
     /// When Some, mic audio (mono, `mic_hz`) is also collected for voice enrollment.
     pub recorder: Arc<Mutex<Option<Vec<f32>>>>,
     pub mic_hz: u32,
@@ -41,15 +43,15 @@ impl AudioEngine {
         let (err_tx, mut err_rx) = mpsc::unbounded_channel::<AudioError>();
         let audio = start_audio(mic_tx, err_tx)?;
         router.lock().blackhole_available = audio.blackhole;
-        let gemini: GeminiSlot = Arc::new(Mutex::new(None));
+        let sink: AudioSink = Arc::new(Mutex::new(None));
         let recorder: Arc<Mutex<Option<Vec<f32>>>> = Arc::new(Mutex::new(None));
 
-        // Mic → passthrough and/or Gemini, per the router.
-        let (mixer, slot, r, rec) = (audio.mixer.clone(), gemini.clone(), router.clone(), recorder.clone());
+        // Mic → passthrough and/or translator, per the router.
+        let (mixer, slot, r, rec) = (audio.mixer.clone(), sink.clone(), router.clone(), recorder.clone());
         let (mic_hz, out_hz) = (audio.mic_hz, audio.out_hz);
         tauri::async_runtime::spawn(async move {
-            let (Ok(mut to_gemini), Ok(mut to_out)) =
-                (StreamResampler::new(mic_hz, GEMINI_IN_HZ), StreamResampler::new(mic_hz, out_hz))
+            let (Ok(mut to_helper), Ok(mut to_out)) =
+                (StreamResampler::new(mic_hz, HELPER_IN_HZ), StreamResampler::new(mic_hz, out_hz))
             else {
                 return;
             };
@@ -62,16 +64,16 @@ impl AudioEngine {
                     }
                 }
                 let routing = r.lock().decide();
-                let (out, gem) = route_mic_block(routing, &block);
+                let (out, tr) = route_mic_block(routing, &block);
                 if let Some(o) = out {
                     mixer.push_passthrough(&to_out.process(&o));
                 }
-                if let Some(g) = gem {
-                    chunker.push(&f32_to_i16(&to_gemini.process(&g)));
-                    let tx = slot.lock().clone();
+                if let Some(g) = tr {
+                    chunker.push(&f32_to_i16(&to_helper.process(&g)));
+                    let helper = slot.lock().clone();
                     while let Some(c) = chunker.pop_chunk() {
-                        if let Some(tx) = &tx {
-                            let _ = tx.try_send(c);
+                        if let Some(h) = &helper {
+                            h.send_audio(&c);
                         }
                     }
                 }
@@ -102,14 +104,14 @@ impl AudioEngine {
             mixer: audio.mixer,
             out_hz: audio.out_hz,
             blackhole: audio.blackhole,
-            gemini,
+            sink,
             recorder,
             mic_hz: audio.mic_hz,
         })
     }
 
     pub fn stop(self) {
-        *self.gemini.lock() = None;
+        *self.sink.lock() = None;
         self.streams.stop();
     }
 }

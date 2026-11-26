@@ -1,19 +1,16 @@
 //! Tauri commands and the status snapshot sent to the UI.
 
 use em_core::router::{OutgoingMode, OutgoingRouter};
-use em_core::secrets::{mask, SecretStore};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::outgoing::{OutgoingSession, SessionConfig};
+use crate::outgoing::{speech_locale, OutgoingSession, SessionConfig};
 use crate::state::{AppState, RuntimeStatus, SessionState};
 use crate::voice::{self, VoiceSource, VoiceSummary};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppStatus {
-    pub has_api_key: bool,
-    pub api_key_masked: Option<String>,
     pub blackhole_found: bool,
     pub input_device: Option<String>,
     pub speaker_warning: bool,
@@ -26,19 +23,8 @@ pub struct AppStatus {
     pub voice: VoiceSummary,
 }
 
-pub fn build_status(
-    secret: &dyn SecretStore,
-    rt: &RuntimeStatus,
-    router: &OutgoingRouter,
-    voice: &VoiceSummary,
-) -> AppStatus {
-    let (key, key_error) = match secret.get() {
-        Ok(k) => (k, None),
-        Err(e) => (None, Some(format!("Gagal membaca API key: {e}"))),
-    };
+pub fn build_status(rt: &RuntimeStatus, router: &OutgoingRouter, voice: &VoiceSummary) -> AppStatus {
     AppStatus {
-        has_api_key: key.is_some(),
-        api_key_masked: key.as_deref().map(mask),
         blackhole_found: rt.blackhole_found,
         input_device: rt.input_device.clone(),
         speaker_warning: rt.speaker_warning,
@@ -47,7 +33,7 @@ pub fn build_status(
         muted: router.muted,
         my_lang: router.my_lang.clone(),
         their_lang: router.their_lang.clone(),
-        last_error: rt.last_error.clone().or(key_error),
+        last_error: rt.last_error.clone(),
         voice: voice.clone(),
     }
 }
@@ -56,7 +42,7 @@ pub fn current_status(state: &AppState) -> AppStatus {
     let rt = state.runtime.lock().clone();
     let router = state.router.lock().clone();
     let voice = state.voice.lock().summary();
-    build_status(&state.secret, &rt, &router, &voice)
+    build_status(&rt, &router, &voice)
 }
 
 /// Snapshot the status and broadcast it to every window.
@@ -71,22 +57,6 @@ pub fn get_status(state: State<'_, AppState>) -> AppStatus {
     current_status(&state)
 }
 
-#[tauri::command]
-pub fn set_api_key(app: AppHandle, state: State<'_, AppState>, key: String) -> Result<AppStatus, String> {
-    let key = key.trim();
-    if key.is_empty() {
-        return Err("API key tidak boleh kosong".into());
-    }
-    state.secret.set(key).map_err(|e| format!("Gagal menyimpan API key: {e}"))?;
-    Ok(publish(&app, &state))
-}
-
-#[tauri::command]
-pub fn clear_api_key(app: AppHandle, state: State<'_, AppState>) -> Result<AppStatus, String> {
-    state.secret.delete().map_err(|e| format!("Gagal menghapus API key: {e}"))?;
-    Ok(publish(&app, &state))
-}
-
 const LANGS: [&str; 3] = ["id", "en", "ja"];
 
 #[tauri::command]
@@ -98,11 +68,6 @@ pub async fn start_session(
     if !LANGS.contains(&cfg.my_lang.as_str()) || !LANGS.contains(&cfg.their_lang.as_str()) {
         return Err("Bahasa tidak didukung".into());
     }
-    let key = state
-        .secret
-        .get()
-        .map_err(|e| format!("Gagal membaca API key: {e}"))?
-        .ok_or("API key Gemini belum diisi")?;
     let mut slot = state.session.lock().await;
     if let Some(old) = slot.take() {
         old.stop().await;
@@ -124,13 +89,28 @@ pub async fn start_session(
         rt.session = SessionState::Connecting;
         rt.last_error = None;
     }
-    let sess = {
+    let started = {
         let engine = state.engine.lock();
         let engine = engine.as_ref().expect("engine started above");
-        OutgoingSession::start(app.clone(), cfg, state.router.clone(), key, engine, state.gate.clone())
+        OutgoingSession::start(app.clone(), cfg, state.router.clone(), engine)
     };
-    *slot = Some(sess);
-    Ok(publish(&app, &state))
+    match started {
+        Ok(sess) => {
+            *slot = Some(sess);
+            Ok(publish(&app, &state))
+        }
+        Err(e) => {
+            let msg = format!("Gagal memulai: {e}");
+            {
+                state.router.lock().session_active = false;
+                let mut rt = state.runtime.lock();
+                rt.session = SessionState::Failed { reason: msg.clone() };
+                rt.last_error = Some(msg.clone());
+            }
+            publish(&app, &state);
+            Err(msg)
+        }
+    }
 }
 
 #[tauri::command]
@@ -176,6 +156,11 @@ pub fn toggle_my_lang(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
     };
     if cancel {
         state.cancel_translation();
+    }
+    // Dictation is per language: restart it with the new locale.
+    let lang = state.router.lock().my_lang.clone();
+    if let Some(h) = state.helper.lock().as_ref() {
+        h.start_speech(speech_locale(&lang));
     }
     publish(&app, &state)
 }
@@ -300,24 +285,19 @@ pub fn export_transcript(app: AppHandle, markdown: String) -> Result<String, Str
 mod tests {
     use super::*;
     use em_core::router::{OutgoingMode, OutgoingRouter};
-    use em_core::secrets::{MemorySecret, SecretStore};
 
     fn router() -> OutgoingRouter {
         OutgoingRouter { mode: OutgoingMode::Voice, muted: false, my_lang: "id".into(), their_lang: "ja".into(), blackhole_available: true, session_active: true }
     }
 
     #[test]
-    fn status_masks_key() {
-        let s = MemorySecret::default();
-        s.set("FAKEKEY1234567890xyz").unwrap();
-        let st = build_status(&s, &RuntimeStatus::default(), &router(), &VoiceSummary::default());
-        assert!(st.has_api_key);
-        assert_eq!(st.api_key_masked.as_deref(), Some("FAKEKE…xyz"));
+    fn status_serializes_for_ui() {
+        let st = build_status(&RuntimeStatus::default(), &router(), &VoiceSummary::default());
         let json = serde_json::to_string(&st).unwrap();
-        assert!(!json.contains("FAKEKEY1234567890xyz"));
-        assert!(json.contains("\"hasApiKey\":true"));
         assert!(json.contains("\"session\":{\"state\":\"idle\"}"));
         assert!(json.contains("\"mode\":\"voice\""));
+        assert!(json.contains("\"source\":\"system\""));
+        assert!(!json.contains("apiKey"));
     }
 
     #[test]
@@ -325,10 +305,4 @@ mod tests {
         assert_eq!(transcript_file_name(1_764_115_200), "transkrip-1764115200.md");
     }
 
-    #[test]
-    fn status_without_key() {
-        let st = build_status(&MemorySecret::default(), &RuntimeStatus::default(), &router(), &VoiceSummary::default());
-        assert!(!st.has_api_key);
-        assert_eq!(st.api_key_masked, None);
-    }
 }

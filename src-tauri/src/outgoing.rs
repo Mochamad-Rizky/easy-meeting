@@ -1,27 +1,28 @@
-//! Outgoing pipeline: mic → Gemini Live Translate → BlackHole (+ transcript to UI).
+//! Outgoing pipeline, fully offline:
+//! mic → Apple dictation (helper) → Apple Translation → clone voice or system voice → BlackHole.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
+use em_core::apple::helper::{AppleHelper, SpeechEvent};
 use em_core::audio::mixer::OutputMixer;
 use em_core::audio::pcm::i16_to_f32;
 use em_core::audio::resample::StreamResampler;
-use em_core::audio::GEMINI_OUT_HZ;
-use em_core::gemini::{spawn_live_translate, ConnState, LiveConfig, LiveEvent};
-use em_core::playback::PlaybackGate;
+use em_core::audio::CLONE_OUT_HZ;
 use em_core::router::{OutgoingRouter, Routing};
-use em_core::transcript::{Direction, TranscriptBuilder};
+use em_core::transcript::{next_line_id, Direction, TranscriptLine};
 use em_core::voice::queue::CloneQueue;
-use em_core::voice::sentence::SentenceBuffer;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::commands::publish;
-use crate::engine::{AudioEngine, GeminiSlot};
+use crate::engine::{AudioEngine, AudioSink};
 use crate::state::{AppState, SessionState};
-use crate::voice::{choose_audio_source, AudioSource, SourceLock};
+use crate::voice::{choose_audio_source, AudioSource};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,27 +31,87 @@ pub struct SessionConfig {
     pub their_lang: String,
 }
 
-/// Split one mic block into (to virtual-mic output, to Gemini).
+/// Split one mic block into (to virtual-mic output, to the translator).
 pub fn route_mic_block(routing: Routing, block: &[f32]) -> (Option<Vec<f32>>, Option<Vec<f32>>) {
     (
         routing.mic_to_output.then(|| block.to_vec()),
-        routing.mic_to_gemini.then(|| block.to_vec()),
+        routing.mic_to_translator.then(|| block.to_vec()),
     )
 }
 
-pub fn session_state_for(c: &ConnState) -> SessionState {
-    match c {
-        ConnState::Connecting => SessionState::Connecting,
-        ConnState::Connected => SessionState::Live,
-        ConnState::Reconnecting { attempt } => SessionState::Reconnecting { attempt: *attempt },
-        ConnState::Failed { auth: true, .. } => SessionState::Failed { reason: "API key ditolak".into() },
-        ConnState::Failed { reason, .. } => SessionState::Failed { reason: reason.clone() },
+/// Apple dictation gives no punctuation for Indonesian; a final period keeps
+/// Apple Translate's Japanese polite instead of casual.
+pub fn with_terminal_period(text: &str) -> String {
+    let t = text.trim();
+    if t.ends_with(['.', '?', '!', '。', '？', '！']) {
+        t.to_string()
+    } else {
+        format!("{t}.")
     }
 }
 
-/// One Gemini Live Translate link, attached to the persistent audio engine.
+pub fn speech_locale(lang: &str) -> &'static str {
+    match lang {
+        "id" => "id-ID",
+        "ja" => "ja-JP",
+        _ => "en-US",
+    }
+}
+
+/// Dev layout: helper built with `swift build -c release --package-path apple-helper`.
+pub fn helper_path() -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../apple-helper/.build/release/EasyMeetingApple"))
+}
+
+fn audio_source(state: &AppState) -> AudioSource {
+    let v = state.voice.lock();
+    choose_audio_source(v.source, v.engine_ready())
+}
+
+/// Speaks a finished translation with the chosen voice.
+#[derive(Clone)]
+struct Speaker {
+    app: AppHandle,
+    helper: Arc<AppleHelper>,
+    clone_tx: mpsc::UnboundedSender<Vec<i16>>,
+}
+
+impl Speaker {
+    fn speak(&self, text: String) {
+        let state = self.app.state::<AppState>();
+        let their_lang = state.router.lock().their_lang.clone();
+        match audio_source(&state) {
+            AudioSource::Clone => {
+                let client = state.voice.lock().client.clone();
+                let mut q = state.clone_queue.lock();
+                if q.is_none() {
+                    if let Some(c) = client {
+                        *q = Some(CloneQueue::spawn(c, their_lang.clone(), self.clone_tx.clone()));
+                    }
+                }
+                match q.as_ref() {
+                    Some(q) => {
+                        q.set_lang(their_lang);
+                        q.say(text);
+                    }
+                    None => {
+                        drop(q);
+                        self.system(text, &their_lang, &state);
+                    }
+                }
+            }
+            AudioSource::System => self.system(text, &their_lang, &state),
+        }
+    }
+
+    fn system(&self, text: String, lang: &str, state: &AppState) {
+        let id = self.helper.speak(&text, lang);
+        state.system_speech.lock().insert(id);
+    }
+}
+
 pub struct OutgoingSession {
-    slot: GeminiSlot,
+    sink: AudioSink,
     stop_tx: oneshot::Sender<()>,
     events_task: tauri::async_runtime::JoinHandle<()>,
     clone_audio_task: tauri::async_runtime::JoinHandle<()>,
@@ -58,26 +119,32 @@ pub struct OutgoingSession {
 }
 
 impl OutgoingSession {
+    /// Spawns the Apple helper and wires it to the persistent audio engine.
     pub fn start(
         app: AppHandle,
         cfg: SessionConfig,
         router: Arc<Mutex<OutgoingRouter>>,
-        api_key: String,
         engine: &AudioEngine,
-        gate: Arc<PlaybackGate>,
-    ) -> Self {
-        let mut live = spawn_live_translate(LiveConfig::new(api_key, cfg.their_lang.clone()));
-        *engine.gemini.lock() = Some(live.audio_tx.clone());
+    ) -> anyhow::Result<Self> {
+        let exe = helper_path();
+        if !exe.is_file() {
+            anyhow::bail!("helper Apple belum di-build — jalankan `swift build -c release --package-path apple-helper`");
+        }
+        let (helper, mut events) = AppleHelper::spawn(&exe, &[])?;
+        let helper = Arc::new(helper);
+        helper.start_speech(speech_locale(&cfg.my_lang));
+        *engine.sink.lock() = Some(helper.clone());
+        let state = app.state::<AppState>();
+        *state.helper.lock() = Some(helper.clone());
 
-        let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
         let mixer: OutputMixer = engine.mixer.clone();
         let out_hz = engine.out_hz;
 
-        // Clone speech (PCM16 24 kHz) → BlackHole, under the same routing as Gemini audio.
-        let (clone_tx, mut clone_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<i16>>();
+        // Clone voice (PCM16 24 kHz) → BlackHole.
+        let (clone_tx, mut clone_rx) = mpsc::unbounded_channel::<Vec<i16>>();
         let (m2, r2) = (mixer.clone(), router.clone());
         let clone_audio_task = tauri::async_runtime::spawn(async move {
-            let Ok(mut to_out) = StreamResampler::new(GEMINI_OUT_HZ, out_hz) else { return };
+            let Ok(mut to_out) = StreamResampler::new(CLONE_OUT_HZ, out_hz) else { return };
             while let Some(pcm) = clone_rx.recv().await {
                 if r2.lock().decide().translation_to_output {
                     m2.push_translation(&to_out.process(&i16_to_f32(&pcm)));
@@ -85,126 +152,106 @@ impl OutgoingSession {
             }
         });
 
-        let their_lang = cfg.their_lang.clone();
+        let speaker = Speaker { app: app.clone(), helper: helper.clone(), clone_tx };
+        let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
         let session_app = app.clone();
         let events_task = tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
-            let mut builder = TranscriptBuilder::new(Direction::Me);
-            let mut sentences = SentenceBuffer::new();
-            let mut source_lock = SourceLock::default();
-            // Speak a finished sentence with the cloned voice, creating the queue lazily
-            // (the voice engine may become ready mid-session).
-            let speak = |sentence: String| {
-                let client = state.voice.lock().client.clone();
-                let mut q = state.clone_queue.lock();
-                if q.is_none() {
-                    if let Some(c) = client {
-                        *q = Some(CloneQueue::spawn(c, their_lang.clone(), clone_tx.clone()));
-                    }
-                }
-                if let Some(q) = q.as_ref() {
-                    q.say(sentence);
-                }
-            };
-            let mut tick = tokio::time::interval(Duration::from_millis(250));
-            let Ok(mut to_out) = StreamResampler::new(GEMINI_OUT_HZ, out_hz) else { return };
+            let mut line_id = next_line_id();
+            let mut resamplers: HashMap<u32, StreamResampler> = HashMap::new();
+            {
+                state.runtime.lock().session = SessionState::Live;
+            }
+            publish(&app, &state);
             loop {
                 tokio::select! {
-                    _ = &mut stop_rx => {
-                        live.shutdown().await;
-                        break;
-                    }
-                    _ = tick.tick() => {
-                        let now = Instant::now();
-                        if let Some(line) = builder.tick(now) {
-                            let _ = app.emit("transcript", &line);
-                        }
-                        if let Some(s) = sentences.tick(now) {
-                            let source = source_lock.current().unwrap_or_else(|| audio_source(&state));
-                            if !gate.discarding(now) && source == AudioSource::Clone {
-                                speak(s);
-                            }
-                        }
-                    }
-                    ev = live.events_rx.recv() => {
+                    _ = &mut stop_rx => break,
+                    ev = events.recv() => {
                         let Some(ev) = ev else { break };
-                        let now = Instant::now();
-                        let admitted = gate.admit(&ev, now);
-                        let live = audio_source(&state);
-                        let source = match &ev {
-                            LiveEvent::Audio(_) | LiveEvent::OutputTranscript { .. } => source_lock.source_for(live, now),
-                            _ => source_lock.current().unwrap_or(live),
-                        };
-                        if source == AudioSource::Clone && !gate.discarding(now) {
-                            match &ev {
-                                LiveEvent::OutputTranscript { text, .. } => {
-                                    for s in sentences.push(text, now) {
-                                        speak(s);
-                                    }
-                                }
-                                LiveEvent::TurnComplete => {
-                                    if let Some(s) = sentences.flush() {
-                                        speak(s);
-                                    }
-                                }
-                                _ => {}
+                        match ev {
+                            SpeechEvent::Partial(text) => {
+                                let line = TranscriptLine { id: line_id, direction: Direction::Me, original: text, translated: String::new(), is_final: false };
+                                let _ = app.emit("transcript", &line);
                             }
-                        } else if gate.discarding(now) {
-                            sentences = SentenceBuffer::new();
-                        }
-                        match &ev {
-                            LiveEvent::Audio(pcm) => {
-                                if source == AudioSource::Gemini
-                                    && admitted
-                                    && router.lock().decide().translation_to_output
-                                {
-                                    mixer.push_translation(&to_out.process(&i16_to_f32(pcm)));
+                            SpeechEvent::Final(text) => {
+                                let id = line_id;
+                                line_id = next_line_id();
+                                let line = TranscriptLine { id, direction: Direction::Me, original: text.clone(), translated: "…".into(), is_final: false };
+                                let _ = app.emit("transcript", &line);
+                                let (source, target) = {
+                                    let r = router.lock();
+                                    (r.my_lang.clone(), r.their_lang.clone())
+                                };
+                                if source == target {
+                                    continue;
                                 }
-                            }
-                            LiveEvent::Connection(c) => {
-                                {
-                                    let mut rt = state.runtime.lock();
-                                    rt.session = session_state_for(c);
-                                    match c {
-                                        ConnState::Failed { auth: true, .. } => rt.last_error = Some("API key ditolak".into()),
-                                        ConnState::Connected => rt.last_error = None,
-                                        _ => {}
+                                let epoch = state.cancel_epoch.load(Ordering::SeqCst);
+                                let (app2, helper2, speaker2, router2) = (app.clone(), helper.clone(), speaker.clone(), router.clone());
+                                tauri::async_runtime::spawn(async move {
+                                    let state = app2.state::<AppState>();
+                                    match helper2.translate(&with_terminal_period(&text), &source, &target).await {
+                                        Ok(translated) => {
+                                            let line = TranscriptLine { id, direction: Direction::Me, original: text, translated: translated.clone(), is_final: true };
+                                            let _ = app2.emit("transcript", &line);
+                                            let current = state.cancel_epoch.load(Ordering::SeqCst) == epoch;
+                                            if current && router2.lock().decide().translation_to_output {
+                                                speaker2.speak(translated);
+                                            }
+                                        }
+                                        Err(e) => {
+                                            tracing::warn!("translate failed: {e}");
+                                            let line = TranscriptLine { id, direction: Direction::Me, original: text, translated: "(gagal menerjemahkan)".into(), is_final: true };
+                                            let _ = app2.emit("transcript", &line);
+                                            state.runtime.lock().last_error = Some(e.to_string());
+                                            publish(&app2, &state);
+                                        }
                                     }
+                                });
+                            }
+                            SpeechEvent::Audio { id, samples, rate } => {
+                                if !state.system_speech.lock().contains(&id) || !router.lock().decide().translation_to_output {
+                                    continue;
                                 }
+                                let rs = resamplers.entry(rate).or_insert_with(|| {
+                                    StreamResampler::new(rate, out_hz).expect("resampler")
+                                });
+                                mixer.push_translation(&rs.process(&i16_to_f32(&samples)));
+                            }
+                            SpeechEvent::SpeechDone { id } => {
+                                state.system_speech.lock().remove(&id);
+                            }
+                            SpeechEvent::Error(msg) => {
+                                tracing::warn!("helper: {msg}");
+                                state.runtime.lock().last_error = Some(msg);
                                 publish(&app, &state);
                             }
-                            _ => {
-                                if let Some(line) = builder.on_event(&ev, Instant::now()) {
-                                    let _ = app.emit("transcript", &line);
-                                }
+                            SpeechEvent::Exited => {
+                                state.runtime.lock().session = SessionState::Failed { reason: "Helper Apple berhenti".into() };
+                                publish(&app, &state);
+                                break;
                             }
-                        }
-                        if matches!(ev, LiveEvent::TurnComplete) {
-                            source_lock.end_turn();
                         }
                     }
                 }
             }
         });
 
-        Self { slot: engine.gemini.clone(), stop_tx, events_task, clone_audio_task, app: session_app }
+        Ok(Self { sink: engine.sink.clone(), stop_tx, events_task, clone_audio_task, app: session_app })
     }
 
     pub async fn stop(self) {
-        *self.slot.lock() = None;
+        *self.sink.lock() = None;
         let _ = self.stop_tx.send(());
         let _ = self.events_task.await;
         let state = self.app.state::<AppState>();
         if let Some(q) = state.clone_queue.lock().take() {
             q.cancel();
         }
+        // Dropping the last Arc closes the helper's stdin; it exits on its own.
+        state.helper.lock().take();
+        state.system_speech.lock().clear();
         self.clone_audio_task.abort();
     }
-}
-
-fn audio_source(state: &AppState) -> AudioSource {
-    let v = state.voice.lock();
-    choose_audio_source(v.source, v.engine_ready())
 }
 
 #[cfg(test)]
@@ -213,28 +260,28 @@ mod tests {
     use em_core::router::Routing;
 
     fn rt(o: bool, g: bool, t: bool) -> Routing {
-        Routing { mic_to_output: o, mic_to_gemini: g, translation_to_output: t }
+        Routing { mic_to_output: o, mic_to_translator: g, translation_to_output: t }
     }
 
     #[test]
-    fn route_voice_sends_only_to_gemini() {
-        let (out, gem) = route_mic_block(rt(false, true, true), &[0.1, 0.2]);
+    fn route_voice_sends_only_to_translator() {
+        let (out, tr) = route_mic_block(rt(false, true, true), &[0.1, 0.2]);
         assert_eq!(out, None);
-        assert_eq!(gem, Some(vec![0.1, 0.2]));
+        assert_eq!(tr, Some(vec![0.1, 0.2]));
     }
 
     #[test]
     fn route_text_sends_to_both() {
-        let (out, gem) = route_mic_block(rt(true, true, false), &[0.1]);
+        let (out, tr) = route_mic_block(rt(true, true, false), &[0.1]);
         assert_eq!(out, Some(vec![0.1]));
-        assert_eq!(gem, Some(vec![0.1]));
+        assert_eq!(tr, Some(vec![0.1]));
     }
 
     #[test]
     fn route_off_passthrough_only() {
-        let (out, gem) = route_mic_block(rt(true, false, false), &[0.1]);
+        let (out, tr) = route_mic_block(rt(true, false, false), &[0.1]);
         assert_eq!(out, Some(vec![0.1]));
-        assert_eq!(gem, None);
+        assert_eq!(tr, None);
     }
 
     #[test]
@@ -243,16 +290,19 @@ mod tests {
     }
 
     #[test]
-    fn conn_state_maps_to_session_state() {
-        use em_core::gemini::ConnState;
-        assert_eq!(session_state_for(&ConnState::Connected), SessionState::Live);
-        assert_eq!(
-            session_state_for(&ConnState::Reconnecting { attempt: 2 }),
-            SessionState::Reconnecting { attempt: 2 }
-        );
-        assert_eq!(
-            session_state_for(&ConnState::Failed { reason: "x".into(), auth: true }),
-            SessionState::Failed { reason: "API key ditolak".into() }
-        );
+    fn adds_period_so_apple_translate_stays_formal() {
+        // Measured: unpunctuated dictation gave casual Japanese; with "." it is polite.
+        assert_eq!(with_terminal_period("Baik terima kasih"), "Baik terima kasih.");
+        assert_eq!(with_terminal_period("Apa kabar?"), "Apa kabar?");
+        assert_eq!(with_terminal_period("Selesai!"), "Selesai!");
+        assert_eq!(with_terminal_period("Sudah."), "Sudah.");
+        assert_eq!(with_terminal_period("  spasi  "), "spasi.");
+    }
+
+    #[test]
+    fn maps_languages_to_dictation_locales() {
+        assert_eq!(speech_locale("id"), "id-ID");
+        assert_eq!(speech_locale("en"), "en-US");
+        assert_eq!(speech_locale("ja"), "ja-JP");
     }
 }

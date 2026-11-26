@@ -92,3 +92,52 @@ async fn real_helper_translates_id_to_ja() {
     println!("ja: {ja}");
     assert!(ja.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c)), "not Japanese: {ja}");
 }
+
+/// Full chain through the real helper: Indonesian speech → final text → Japanese → system voice.
+#[tokio::test]
+#[ignore]
+async fn real_helper_dictation_translation_and_voice() {
+    let exe = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apple-helper/.build/release/EasyMeetingApple"));
+    let wav = std::env::temp_dir().join(format!("em-id-{}.wav", std::process::id()));
+    let ok = std::process::Command::new("say")
+        .args(["-v", "Damayanti", "-o", wav.to_str().unwrap(), "--data-format=LEI16@16000",
+               "Saya akan mengirimkan dokumennya besok pagi."])
+        .status().unwrap().success();
+    assert!(ok);
+    let bytes = std::fs::read(&wav).unwrap();
+    // skip the 4 KB WAV header region generously; find "data" chunk
+    let data_at = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
+    let samples: Vec<i16> = bytes[data_at..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+
+    let (h, mut rx) = AppleHelper::spawn(&exe, &[]).unwrap();
+    h.start_speech("id-ID");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let t0 = std::time::Instant::now();
+    for c in samples.chunks(1600).chain(std::iter::repeat_n(&[0i16; 1600][..], 15)) {
+        h.send_audio(c);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let final_text = loop {
+        match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+            SpeechEvent::Final(t) => break t,
+            SpeechEvent::Error(e) => panic!("helper error: {e}"),
+            _ => {}
+        }
+    };
+    println!("final ({:?}): {final_text}", t0.elapsed());
+    assert!(final_text.to_lowercase().contains("dokumen"), "{final_text}");
+    let ja = h.translate(&format!("{final_text}."), "id", "ja").await.unwrap();
+    println!("ja: {ja}");
+    let id = h.speak(&ja, "ja");
+    let mut got = 0usize;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+            SpeechEvent::Audio { id: i, samples, .. } if i == id => got += samples.len(),
+            SpeechEvent::SpeechDone { id: i } if i == id => break,
+            _ => {}
+        }
+    }
+    println!("system voice samples: {got}");
+    assert!(got > 10_000);
+    let _ = std::fs::remove_file(&wav);
+}

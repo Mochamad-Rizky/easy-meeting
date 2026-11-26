@@ -3,7 +3,6 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::time::{Duration, Instant};
 
 use em_core::voice::client::CloneClient;
 use parking_lot::Mutex;
@@ -21,14 +20,16 @@ pub const REFERENCE_HZ: u32 = 24_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VoiceSource {
+    /// macOS system voice (AVSpeechSynthesizer via the Apple helper).
     #[default]
-    Gemini,
+    System,
+    /// The user's cloned voice (Qwen3-TTS sidecar).
     Clone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioSource {
-    Gemini,
+    System,
     Clone,
 }
 
@@ -49,42 +50,7 @@ pub enum VoiceEngineState {
 pub fn choose_audio_source(source: VoiceSource, engine_ready: bool) -> AudioSource {
     match (source, engine_ready) {
         (VoiceSource::Clone, true) => AudioSource::Clone,
-        _ => AudioSource::Gemini,
-    }
-}
-
-/// A pause this long between translator events starts a new utterance.
-pub const UTTERANCE_GAP: Duration = Duration::from_millis(1500);
-
-/// Keeps one voice for a whole utterance, so a sentence is never half Gemini
-/// and half clone when the engine becomes ready (or fails) mid-way.
-#[derive(Debug, Default)]
-pub struct SourceLock {
-    current: Option<AudioSource>,
-    last_event: Option<Instant>,
-}
-
-impl SourceLock {
-    /// Source for an audio/text event, given what the engine could do right now.
-    pub fn source_for(&mut self, live: AudioSource, now: Instant) -> AudioSource {
-        let new_utterance = self.current.is_none()
-            || self.last_event.is_none_or(|t| now.duration_since(t) >= UTTERANCE_GAP);
-        if new_utterance {
-            if self.current.is_some_and(|c| c != live) {
-                tracing::info!("voice source for next utterance: {live:?}");
-            }
-            self.current = Some(live);
-        }
-        self.last_event = Some(now);
-        self.current.unwrap_or(live)
-    }
-
-    pub fn current(&self) -> Option<AudioSource> {
-        self.current
-    }
-
-    pub fn end_turn(&mut self) {
-        self.current = None;
+        _ => AudioSource::System,
     }
 }
 
@@ -268,28 +234,8 @@ mod tests {
     #[test]
     fn clone_used_only_when_engine_ready() {
         assert_eq!(choose_audio_source(VoiceSource::Clone, true), AudioSource::Clone);
-        assert_eq!(choose_audio_source(VoiceSource::Clone, false), AudioSource::Gemini);
-        assert_eq!(choose_audio_source(VoiceSource::Gemini, true), AudioSource::Gemini);
-    }
-
-    #[test]
-    fn source_locked_for_whole_utterance() {
-        let mut l = SourceLock::default();
-        let t = Instant::now();
-        assert_eq!(l.source_for(AudioSource::Gemini, t), AudioSource::Gemini);
-        // engine became ready mid-sentence: keep Gemini until the utterance ends
-        assert_eq!(l.source_for(AudioSource::Clone, t + Duration::from_millis(500)), AudioSource::Gemini);
-        l.end_turn();
-        assert_eq!(l.source_for(AudioSource::Clone, t + Duration::from_millis(600)), AudioSource::Clone);
-    }
-
-    #[test]
-    fn source_relocks_after_a_pause() {
-        let mut l = SourceLock::default();
-        let t = Instant::now();
-        l.source_for(AudioSource::Clone, t);
-        assert_eq!(l.source_for(AudioSource::Gemini, t + UTTERANCE_GAP), AudioSource::Gemini);
-        assert_eq!(l.current(), Some(AudioSource::Gemini));
+        assert_eq!(choose_audio_source(VoiceSource::Clone, false), AudioSource::System);
+        assert_eq!(choose_audio_source(VoiceSource::System, true), AudioSource::System);
     }
 
     #[test]
