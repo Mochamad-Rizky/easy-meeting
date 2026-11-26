@@ -163,3 +163,12 @@ dialog.confirm .row { justify-content: flex-end; }
 .editor { background: var(--bg-window); }
 .editor > * + * { border-top: 1px solid var(--border); }
 .err-text { color: var(--status-danger); }
+
+/* Onboarding */
+.onboarding { position: fixed; inset: 0; z-index: 30; background: var(--bg-window); display: flex; align-items: center; justify-content: center; padding: var(--space-8); }
+.onb-card { width: min(560px, 100%); min-height: 380px; display: flex; flex-direction: column; gap: var(--space-4); }
+.onb-body { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); }
+.onb-body p { margin: 0; }
+.onb-display { font-size: 28px; line-height: 34px; margin: 0; }
+.onb-title { font-size: var(--text-title); line-height: var(--lh-title); margin: 0; }
+.onb-points { margin: 0; padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-headline); line-height: var(--lh-headline); }

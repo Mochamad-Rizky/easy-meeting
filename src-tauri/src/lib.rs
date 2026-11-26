@@ -119,6 +119,8 @@ pub fn run() {
             commands::meeting_apps,
             commands::set_hotkeys,
             commands::quit_app,
+            commands::refresh_devices,
+            commands::request_mic,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Easy Meeting")

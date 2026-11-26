@@ -36,6 +36,9 @@ export default function SettingsScreen({ settings, updateSettings, run }: Screen
               <option value="en">English</option>
             </select>
           </SRow>
+          <SRow label={t("onboarding.again")}>
+            <Button onClick={() => set({ onboardingDone: false })}>{t("settings.open")}</Button>
+          </SRow>
           <SRow label={t("settings.secondaryLang")} hint={t("settings.secondaryLangHint")}>
             <select className="select" aria-label={t("settings.secondaryLang")} value={settings.secondaryLang} onChange={(e) => set({ secondaryLang: e.target.value as Lang })}>
               {LANGS.map((l) => (

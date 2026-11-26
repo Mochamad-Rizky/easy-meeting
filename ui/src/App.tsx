@@ -6,6 +6,7 @@ import { onConfirmQuit, quitApp, toAppError, type AppError } from "./lib/api";
 import { useSettings } from "./lib/useSettings";
 import { useStatus } from "./lib/useStatus";
 import { useTranscript } from "./lib/useTranscript";
+import Onboarding from "./components/Onboarding";
 import AboutScreen from "./screens/AboutScreen";
 import DevicesScreen from "./screens/DevicesScreen";
 import ModelsScreen from "./screens/ModelsScreen";
@@ -143,6 +144,16 @@ function Shell(props: Pick<ScreenProps, "status" | "setStatus" | "settings" | "u
         <Screen {...screenProps} />
       </main>
       <Toast toast={toast} onDone={() => setToast(null)} />
+      {!props.settings.onboardingDone && (
+        <Onboarding
+          {...props}
+          run={run}
+          onDone={(openVoice) => {
+            void props.updateSettings((s) => ({ ...s, onboardingDone: true }));
+            if (openVoice) setScreen("voice");
+          }}
+        />
+      )}
       <Confirm
         open={confirmQuit}
         title={t("app.quitTitle")}

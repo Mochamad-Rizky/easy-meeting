@@ -1,130 +1,104 @@
 # Easy Meeting
 
-Aplikasi desktop macOS untuk meeting lintas bahasa. Kamu bicara bahasa Indonesia (atau Inggris), dan peserta Zoom / Google Meet / Teams mendengar terjemahannya dalam bahasa mereka (misalnya Jepang), dengan **suaramu sendiri** atau suara sistem macOS. Ucapanmu dan terjemahannya tampil di overlay.
+**Cross-language meetings on your Mac.** Speak your language; people in Zoom, Google Meet or
+Microsoft Teams hear theirs, in your own voice or a system voice. What they say appears as live
+subtitles in your language.
 
-**Semua jalan offline di Mac, memakai fitur bawaan Apple:**
+[Bahasa Indonesia](README.id.md)
+
+- **Local-first.** Dictation, translation and speech run on your Mac with Apple's on-device
+  features and a local voice model. No account, no API key, no cost.
+- **Cloud when you want it.** Pick a provider per stage (Gemini, OpenAI, DeepL, ElevenLabs, a
+  local LLM, or any OpenAI-compatible server) with your own API key. Nothing is sent without
+  your consent, private mode forces everything local, and any cloud failure falls back to local
+  so the meeting never goes silent.
+- **No meeting bot.** Meeting apps just see a microphone.
+
+> Status: pre-release (0.x). Built and tested on macOS 27 with Apple Silicon. See
+> [docs/requirements](docs/requirements/) for the full specification and roadmap.
+
+## How it works
 
 ```
-mic → Dikte Apple (on-device) → Apple Translate → suaramu (Qwen3-TTS lokal) / suara sistem → BlackHole → Zoom
+You speak ─▶ Apple dictation ─▶ translation ─▶ your voice / system voice ─▶ BlackHole ─▶ meeting app
+Meeting app audio ─▶ process tap ─▶ Apple dictation ─▶ translation ─▶ subtitles on your screen
 ```
 
-Tidak ada API key, tidak ada biaya, dan tidak ada audio yang dikirim ke internet.
+Each arrow can run locally or on a cloud provider you choose (AI models screen).
 
-> Status: arah keluar (ucapanmu → mereka). Subtitle untuk suara lawan bicara belum ada. Desain: `docs/superpowers/specs/2026-11-25-easy-meeting-design.md` (§11–12).
+## Requirements
 
-## Persiapan (sekali saja)
+- macOS 27 or newer on Apple Silicon.
+- [BlackHole 2ch](https://existential.audio/blackhole/) virtual microphone: `brew install blackhole-2ch`.
+- Apple Translate languages downloaded: System Settings → General → Language & Region →
+  Translation Languages.
+- Headphones, so participants' voices from your speakers are not translated back.
 
-1. **Mic virtual**
-   ```bash
-   brew install blackhole-2ch
-   ```
-   Setelah install, "BlackHole 2ch" muncul di System Settings → Sound.
-2. **Xcode** (untuk build helper Swift) dan **uv** (`brew install uv`, untuk mesin suara clone).
-3. **Bahasa Apple Translate.** Bahasa Indonesia, Jepang, dan Inggris harus sudah terunduh. Cek di System Settings → General → Language & Region → Translation Languages. Model dikte bahasa Indonesia diunduh otomatis saat sesi pertama dimulai.
-4. **Izin mikrofon.** Izinkan saat diminta. Kalau dijalankan lewat `npm run tauri dev`, izinnya melekat ke aplikasi Terminal yang kamu pakai.
-5. **Headphone.** Pakai headphone supaya suara lawan bicara dari speaker tidak tertangkap mic dan ikut diterjemahkan.
+## Use it in a meeting
 
-## Menjalankan
+1. In Zoom, Meet or Teams, choose **BlackHole 2ch** as the microphone.
+   - Zoom: Settings → Audio → Microphone
+   - Google Meet: ⋮ → Settings → Audio → Microphone
+   - Teams: Settings → Devices → Microphone
+2. In Easy Meeting, pick **my language** and **their language**, then **Start**.
+3. Choose what participants hear:
 
-```bash
-npm install
-npm run tauri dev
-```
-
-`npm run tauri dev` otomatis mem-build helper Swift (`apple-helper/`). Dua jendela akan terbuka:
-- **Easy Meeting** (panel kontrol)
-- **overlay** transparan di bawah layar (bisa digeser dari mana saja)
-
-### Di Zoom / Meet / Teams
-
-Pilih **BlackHole 2ch** sebagai **mikrofon**:
-- Zoom: Settings → Audio → Microphone
-- Google Meet: ⋮ → Settings → Audio → Microphone
-- Teams: Settings → Devices → Microphone
-
-### Di Easy Meeting
-
-1. Pilih **Bahasa saya** (Indonesia/Inggris) dan **Bahasa mereka** (Jepang/Inggris/Indonesia).
-2. Klik **Mulai**.
-3. Pilih mode:
-
-| Mode | Yang didengar peserta meeting |
+| Mode | Participants hear |
 |---|---|
-| **Suara** | Hanya terjemahan dengan suaramu (clone) atau suara sistem. Suara aslimu tidak dikirim. |
-| **Teks** | Suara aslimu. Terjemahan hanya tampil di layar, bisa kamu bacakan atau copy ke chat. |
-| **Mati** | Suara aslimu tanpa terjemahan. |
+| **Voice** | Only the translation, in your cloned voice or a system voice. Your original voice is not sent. |
+| **Text** | Your original voice. Translations appear only on your screen. |
+| **Original** | Your original voice, untranslated. |
 
-Ada dua kecepatan terjemahan (di kartu **Sesi**):
+4. Turn on **Participant subtitles** to see what others say in your language. macOS asks for the
+   **System Audio Recording** permission the first time.
 
-| | **Langsung** (default) | **Per kalimat** |
-|---|---|---|
-| Kapan diterjemahkan | Per frasa, **sambil kamu terus bicara**. Dipotong di jeda kecil seperti koma (≥0,18 dtk). | Setelah kamu jeda jelas (≥0,6 dtk). |
-| Suara terjemahan mulai | ±0,6–0,8 dtk setelah tiap frasa | ±0,7–1 dtk setelah kalimat selesai |
-| Kualitas | Bagus untuk frasa yang utuh | Paling alami (konteks satu kalimat penuh) |
+While Easy Meeting runs, your mic is passed through to BlackHole when no session is active, so the
+meeting never goes silent (you can turn this off in Devices). Closing the window keeps the app in
+the menu bar.
 
-Di mode **Langsung**, bicaralah biasa dengan jeda kecil di antara frasa, seperti saat mengucapkan koma. Kalau kamu bicara lebih dari 4 detik tanpa jeda frasa, aplikasi memotong di jeda pendek berikutnya (≥0,12 dtk). Pemotongan paksa terjadi hanya setelah 10 detik nonstop. Pemotongan tidak dilakukan di jeda yang lebih pendek, karena itu bisa jatuh di tengah kata (misalnya bunyi "s") dan membuat kata itu hilang.
+### Hotkeys (change them in Settings → Hotkeys)
 
-Tanpa BlackHole, hanya mode **Teks** yang tersedia, dan Zoom tetap memakai mic fisikmu.
-
-Selama aplikasi terbuka dan BlackHole terpasang, mic kamu **selalu diteruskan** ke BlackHole ketika tidak ada sesi, termasuk setelah klik **Berhenti**, jadi meeting tidak pernah hening. Akibatnya indikator mic macOS menyala selama aplikasi terbuka. Kalau Easy Meeting ditutup, ganti mic Zoom kembali ke mic asli.
-
-Jangan jadikan BlackHole sebagai **input** suara sistem macOS. Aplikasi menolaknya, karena kalau tidak, aplikasi akan menerjemahkan suaranya sendiri.
-
-## Suara: suaramu (clone) atau suara sistem
-
-Di kartu **Suara saya**, pilih:
-- **Suara sistem**: suara bawaan macOS (Kyoko untuk Jepang, Samantha untuk Inggris). Langsung bisa dipakai.
-- **Suara saya**: suaramu sendiri, di-clone di Mac memakai Qwen3-TTS 0.6B (MLX). Rekaman suaramu tidak pernah keluar dari Mac.
-
-Menyiapkan suara clone:
-1. Klik **Aktifkan mesin suara**. Pertama kali, aplikasi mengunduh sekitar 4 GB (model ±3,7 GB + Python ±0,5 GB). Setelah itu cukup beberapa detik.
-2. Klik **Rekam suara**, baca naskah yang tampil (10–25 detik, di ruangan tenang), lalu klik **Selesai**. Naskah bahasa Inggris memberi hasil paling mirip.
-3. Klik **Dengarkan contoh** untuk mendengar hasilnya di speaker atau headphone.
-4. Pilih **Suara saya**. Overlay akan menampilkan "🎙 suara saya".
-
-Kalau mesin suara belum siap atau berhenti, kalimat diucapkan dengan suara sistem, jadi meeting tidak pernah hening.
-
-Rekaman disimpan di `~/Library/Application Support/dev.easymeeting.app/voice/`. Kalau mesin suara gagal, lihat log di `sidecar.log` di folder yang sama. Log aplikasi ada di `~/Library/Logs/dev.easymeeting.app/app.log`.
-
-## Hotkey global
-
-| Tombol | Aksi |
+| Keys | Action |
 |---|---|
-| ⌃⌥1 / ⌃⌥2 / ⌃⌥3 | Mode Mati / Teks / Suara |
-| ⌃⌥M | Bisu (tidak ada yang dikirim) |
-| ⌃⌥X | Batalkan suara terjemahan (yang sedang diputar dan yang masih diproses) |
-| ⌃⌥L | Ganti bahasa saya: Indonesia ↔ Inggris |
+| ⌃⌥S | Start / stop the session |
+| ⌃⌥1 / ⌃⌥2 / ⌃⌥3 | Original / Text / Voice mode |
+| ⌃⌥M | Mute (nothing is sent) |
+| ⌃⌥X | Cancel translated speech |
+| ⌃⌥L | Switch my language (main ↔ second) |
+| ⌃⌥P | Private mode (everything local) |
+| ⌃⌥H / ⌃⌥O | Show or hide the overlay / overlay click-through |
 
-Tidak pakai ⌘⇧, karena ⌘⇧3/4/5 sudah dipakai macOS untuk screenshot.
+## Your own voice
 
-## Transkrip
+On the **Voice** screen, activate the voice engine (one-time download of about 4 GB: the
+Qwen3-TTS model and its Python runtime), agree to the voice-clone rules, and read a short script
+for 10–25 seconds. The recording never leaves your Mac. Until the engine is ready, translations use
+the system voice.
 
-Panel **Transkrip** menyimpan seluruh percakapan sesi itu. Tombol **Export .md** menyimpan transkrip ke `~/Documents/Easy Meeting/transkrip-<waktu>.md`.
+**Clone only your own voice, and tell participants they hear an AI voice.** See
+[docs/ETHICS.md](docs/ETHICS.md) for suggested announcements.
 
-## Pengembangan
+## Privacy
 
-```bash
-npm run helper                             # build helper Swift (apple-helper/)
-(cd apple-helper && swift test)            # test helper (protokol, deteksi hening)
-cargo test --workspace                     # unit + test proses (helper palsu, sidecar palsu)
-cargo clippy --workspace --all-targets -- -D warnings
-npm test                                   # vitest (UI)
-(cd sidecar/voice && uv run python -m pytest -q)
-cargo test -p em-core --test apple_helper_fake -- --ignored --nocapture   # helper Apple asli: dikte → terjemahan → suara
-```
+Easy Meeting has no servers and no telemetry. With the Offline profile, no network connection is
+made during a session. Cloud providers receive data only for the stages you assign to them, directly
+from your Mac with your key. Details: [PRIVACY.md](PRIVACY.md).
 
-Struktur:
-- `apple-helper/`: helper Swift, berisi Dikte Apple (`DictationTranscriber`, finalisasi saat hening), Apple Translate, dan suara sistem. Berkomunikasi lewat JSON per baris (stdin/stdout).
-- `sidecar/voice/`: mesin suara clone (Python, mlx-audio Qwen3-TTS), HTTP di 127.0.0.1.
-- `crates/em-core`: logika inti tanpa perangkat (PCM, resampler, router mode, mixer, client helper Apple, client dan antrean clone).
-- `src-tauri`: perangkat audio (cpal), sesi, command Tauri, hotkey, jendela.
-- `ui/`: React + TypeScript (panel kontrol dan overlay).
+The overlay is hidden from screen sharing by default. Check it once in your meeting app, because
+some screen-capture paths in macOS can ignore this.
 
-Catatan build: paket Swift menargetkan macOS 27. Kalau di-build dengan SDK 26, Apple Translate menganggap bahasa yang sudah terunduh sebagai "notInstalled".
+## Known limitations
 
-## Batasan yang diketahui
+- Phrase by phrase, not word by word: in Live pace, speech is one phrase behind you.
+- Apple dictation gives no punctuation for Indonesian; a final period is added before translating.
+- Dictation models for a language are downloaded by macOS on first use; this needs internet once.
+- Participants are not told apart: everything from the meeting app is "Them".
 
-- **Per frasa, bukan per kata.** Mode Langsung menerjemahkan setiap frasa yang selesai, jadi suara terjemahan tertinggal satu frasa di belakangmu.
-- **Tanpa tanda baca.** Dikte Apple belum memberi tanda baca untuk bahasa Indonesia, jadi aplikasi menambahkan titik di akhir kalimat sebelum menerjemahkan supaya bahasa Jepangnya tetap sopan.
-- **Pengukuran lewat Zoom** belum dilakukan. Angka jeda di atas berasal dari uji dengan audio rekaman.
-- **Subtitle hanya untuk ucapanmu.** Subtitle untuk suara lawan bicara belum dibuat.
+## Contributing
+
+Build instructions, tests and guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md). Security
+issues: [SECURITY.md](SECURITY.md).
+
+## License
+
+[Apache-2.0](LICENSE). BlackHole is installed separately and is licensed under GPL-3.0.

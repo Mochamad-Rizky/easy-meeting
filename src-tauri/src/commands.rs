@@ -481,6 +481,20 @@ pub fn set_hotkeys(
     crate::shortcuts::apply(&app)
 }
 
+/// Re-check audio devices (BlackHole installed, mic present) after the user changed something.
+#[tauri::command]
+pub fn refresh_devices(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
+    state.apply_probe(&crate::audio_io::probe());
+    publish(&app, &state)
+}
+
+/// Open the microphone, which makes macOS ask for permission the first time (FR-ONB-6).
+#[tauri::command]
+pub fn request_mic(app: AppHandle, state: State<'_, AppState>) -> AppResult<AppStatus> {
+    state.ensure_engine(&app).map_err(|e| AppError::from_anyhow(&e, ErrorCode::AudioOpen))?;
+    Ok(publish(&app, &state))
+}
+
 /// Meeting apps the subtitle source picker offers.
 #[tauri::command]
 pub fn meeting_apps() -> Vec<em_core::incoming::MeetingApp> {
