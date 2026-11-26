@@ -331,8 +331,8 @@ Diukur di Mac Apple Silicon kelas M1 16 GB sebagai baseline minimum dan M4 sebag
 | ID | Requirement |
 |---|---|
 | NFR-S1 | Selama sesi dengan profil Offline (atau Mode privat), tidak ada koneksi jaringan keluar dari proses mana pun milik aplikasi, **termasuk saat API key cloud tersimpan**. Dibuktikan oleh test integrasi yang menjalankan sesi dengan helper asli dan memeriksa socket terbuka (mis. `lsof -i`), plus pemeriksaan manual dengan firewall aplikasi sebelum setiap rilis. |
-| NFR-S2 | Sidecar hanya mendengarkan di `127.0.0.1`, port acak, dan **mewajibkan token acak per peluncuran** (header `Authorization: Bearer …`) yang diberikan lewat stdin atau env, bukan argumen baris perintah. Tanpa token → 401. Alasan: halaman web di browser atau proses lokal lain tidak boleh bisa memakai suara clone pengguna. *(Saat ini belum ada token.)* |
-| NFR-S3 | Endpoint sidecar `POST /voice` hanya menerima path di dalam folder `voice/` milik aplikasi; path lain ditolak. *(Saat ini menerima path apa pun.)* |
+| NFR-S2 | Sidecar hanya mendengarkan di `127.0.0.1`, port acak, dan **mewajibkan token acak per peluncuran** (header `Authorization: Bearer …`) yang diberikan lewat stdin atau env, bukan argumen baris perintah. Tanpa token → 401. Alasan: halaman web di browser atau proses lokal lain tidak boleh bisa memakai suara clone pengguna. |
+| NFR-S3 | Endpoint sidecar `POST /voice` hanya menerima path di dalam folder `voice/` milik aplikasi; path lain ditolak. |
 | NFR-S4 | Content Security Policy webview diaktifkan (bukan `null`), hanya mengizinkan aset lokal; tidak ada `eval`, tidak ada skrip remote. Capability Tauri dibatasi per jendela seminimal mungkin. |
 | NFR-S5 | Rekaman suara, model, dan riwayat disimpan dengan permission file `0600`/`0700` di Application Support. |
 | NFR-S6 | Dependensi Python dipin dengan hash (`uv.lock` di-commit); dependensi Rust dan npm dipin lewat lockfile dan diaudit di CI (`cargo audit`/`cargo deny`, `npm audit --omit=dev`). |

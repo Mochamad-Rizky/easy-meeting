@@ -64,6 +64,14 @@ pub fn validate_sample(seconds: f32) -> Result<(), String> {
     Ok(())
 }
 
+/// Per-launch secret the sidecar demands on every request (NFR-S2).
+pub fn new_token() -> std::io::Result<String> {
+    use std::io::Read;
+    let mut buf = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 pub fn parse_ready_line(line: &str) -> Option<u16> {
     line.strip_prefix("READY ")?.trim().parse().ok()
 }
@@ -164,9 +172,12 @@ pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> Result<(), 
     let uv = find_uv().ok_or("uv tidak ditemukan — install dengan `brew install uv`")?;
     let dir = voice_dir(app).map_err(|e| e.to_string())?;
     let (wav, txt) = reference_paths(&dir);
+    let token = new_token().map_err(|e| format!("Gagal membuat token mesin suara: {e}"))?;
     let mut cmd = Command::new(uv);
     cmd.current_dir(sidecar_dir())
-        .args(["run", "--quiet", "python", "server.py", "--port", "0", "--watch-stdin"])
+        .args(["run", "--quiet", "python", "server.py", "--port", "0", "--watch-stdin", "--voice-dir"])
+        .arg(&dir)
+        .env("EM_VOICE_TOKEN", &token)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(
@@ -191,7 +202,7 @@ pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> Result<(), 
         .spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if let Some(port) = parse_ready_line(&line) {
-                    let client = CloneClient::new(format!("http://127.0.0.1:{port}"));
+                    let client = CloneClient::new(format!("http://127.0.0.1:{port}"), &token);
                     let enrolled = app.state::<AppState>().voice.lock().enrolled;
                     let st = if enrolled { VoiceEngineState::Ready } else { VoiceEngineState::NeedsVoice };
                     set_engine(&app, st, Some(client));
@@ -262,6 +273,14 @@ mod tests {
         assert_eq!(hound::WavReader::open(&wav).unwrap().spec().sample_rate, 24_000);
         assert_eq!(std::fs::read_to_string(&txt).unwrap(), "hello");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tokens_are_random_hex() {
+        let (a, b) = (new_token().unwrap(), new_token().unwrap());
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
     }
 
     #[test]

@@ -35,3 +35,20 @@ def max_tokens_for(text: str) -> int:
     other = sum(1 for c in text if not c.isspace() and not _is_cjk(c))
     expected = 0.6 + 0.28 * cjk + 0.075 * other
     return int((2 * expected + 1.0) * TOKENS_PER_SECOND + 0.999)
+
+
+def bearer_ok(header: str | None, token: str) -> bool:
+    """Constant-time check of an `Authorization: Bearer <token>` header."""
+    import hmac
+
+    if not token or not header or not header.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(header[len("Bearer ") :].encode(), token.encode())
+
+
+def path_within(path: str, root: str) -> bool:
+    """True when `path` resolves (symlinks included) to a file inside `root`."""
+    import os
+
+    real, base = os.path.realpath(path), os.path.realpath(root)
+    return os.path.commonpath([real, base]) == base and real != base

@@ -13,8 +13,14 @@ pub struct CloneClient {
 }
 
 impl CloneClient {
-    pub fn new(base_url: String) -> Self {
+    /// `token` is the per-launch secret the sidecar requires on every request.
+    pub fn new(base_url: String, token: &str) -> Self {
+        let mut headers = reqwest::header::HeaderMap::new();
+        let mut auth = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}")).expect("token is ascii");
+        auth.set_sensitive(true);
+        headers.insert(reqwest::header::AUTHORIZATION, auth);
         let http = reqwest::Client::builder()
+            .default_headers(headers)
             .connect_timeout(Duration::from_secs(2))
             .build()
             .expect("reqwest client");

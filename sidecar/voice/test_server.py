@@ -39,3 +39,30 @@ def test_max_tokens_leaves_room_for_normal_speech():
         ("承知いたしました。", 2.2),
     ]:
         assert _secs(max_tokens_for(text)) >= normal * 1.5, text
+
+
+def test_bearer_ok_requires_exact_token():
+    from voicecore import bearer_ok
+
+    assert bearer_ok("Bearer s3cret", "s3cret")
+    assert not bearer_ok("Bearer s3cret2", "s3cret")
+    assert not bearer_ok("s3cret", "s3cret")
+    assert not bearer_ok(None, "s3cret")
+    assert not bearer_ok("Bearer ", "")
+
+
+def test_path_within_rejects_escape(tmp_path):
+    from voicecore import path_within
+
+    root = tmp_path / "voice"
+    root.mkdir()
+    inside = root / "reference.wav"
+    inside.write_bytes(b"x")
+    outside = tmp_path / "secret.wav"
+    outside.write_bytes(b"x")
+    (root / "link.wav").symlink_to(outside)
+    assert path_within(str(inside), str(root))
+    assert not path_within(str(outside), str(root))
+    assert not path_within(str(root / ".." / "secret.wav"), str(root))
+    assert not path_within(str(root / "link.wav"), str(root))
+    assert not path_within(str(root), str(root))

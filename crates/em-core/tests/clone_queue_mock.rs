@@ -50,7 +50,7 @@ async fn drain(rx: &mut mpsc::UnboundedReceiver<Vec<i16>>, wait: Duration) -> Ve
 async fn speaks_in_order() {
     let url = server(2, Duration::from_millis(5)).await;
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let q = CloneQueue::spawn(CloneClient::new(url), "ja".into(), tx);
+    let q = CloneQueue::spawn(CloneClient::new(url, "t0ken"), "ja".into(), tx);
     q.say("一。".into());
     q.say("二。".into());
     assert_eq!(drain(&mut rx, Duration::from_millis(300)).await, vec![1, 1, 2, 2]);
@@ -60,7 +60,7 @@ async fn speaks_in_order() {
 async fn cancel_drops_queue_and_current() {
     let url = server(20, Duration::from_millis(30)).await;
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let q = CloneQueue::spawn(CloneClient::new(url), "ja".into(), tx);
+    let q = CloneQueue::spawn(CloneClient::new(url, "t0ken"), "ja".into(), tx);
     q.say("一。".into());
     q.say("二。".into());
     let first = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();

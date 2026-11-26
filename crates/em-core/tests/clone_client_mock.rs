@@ -30,7 +30,7 @@ async fn serve_once(status: &'static str, chunks: Vec<Vec<u8>>) -> (String, toki
 async fn synthesize_streams_pcm_across_odd_chunks() {
     // samples 1, -2, 300 split at odd byte boundaries
     let (url, h) = serve_once("200 OK", vec![vec![1], vec![0, 254, 255, 44], vec![1]]).await;
-    let c = CloneClient::new(url);
+    let c = CloneClient::new(url, "t0ken");
     let mut got = Vec::new();
     c.synthesize("こんにちは", "ja", |pcm| {
         got.extend(pcm);
@@ -42,12 +42,13 @@ async fn synthesize_streams_pcm_across_odd_chunks() {
     let req = h.await.unwrap();
     assert!(req.starts_with("POST /tts "), "{req}");
     assert!(req.contains("\"lang\":\"ja\""), "{req}");
+    assert!(req.to_lowercase().contains("authorization: bearer t0ken"), "{req}");
 }
 
 #[tokio::test]
 async fn synthesize_stops_when_callback_false() {
     let (url, _h) = serve_once("200 OK", vec![vec![1, 0], vec![2, 0], vec![3, 0]]).await;
-    let c = CloneClient::new(url);
+    let c = CloneClient::new(url, "t0ken");
     let mut calls = 0;
     c.synthesize("x", "en", |_| {
         calls += 1;
@@ -61,12 +62,12 @@ async fn synthesize_stops_when_callback_false() {
 #[tokio::test]
 async fn health_false_on_error_status() {
     let (url, _h) = serve_once("503 Service Unavailable", vec![b"loading".to_vec()]).await;
-    assert!(!CloneClient::new(url).health().await.unwrap());
+    assert!(!CloneClient::new(url, "t0ken").health().await.unwrap());
 }
 
 #[tokio::test]
 async fn synthesize_errors_on_http_error() {
     let (url, _h) = serve_once("500 Internal Server Error", vec![b"boom".to_vec()]).await;
-    let r = CloneClient::new(url).synthesize("x", "en", |_| true).await;
+    let r = CloneClient::new(url, "t0ken").synthesize("x", "en", |_| true).await;
     assert!(r.is_err());
 }
