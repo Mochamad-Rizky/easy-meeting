@@ -139,6 +139,7 @@ struct Utterance {
     source: String,
     target: String,
     epoch: u64,
+    final_at: std::time::Instant,
 }
 
 /// Translates utterances one at a time so speech never comes out of order, keeping the
@@ -156,6 +157,8 @@ async fn translate_worker(
         let ctx: Vec<String> = context.iter().cloned().collect();
         match crate::providers::translate_text(&app, &helper, &u.text, &u.source, &u.target, &ctx).await {
             Ok(translated) => {
+                let ms = u.final_at.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                state.latency.lock().record(em_core::metrics::Span::Translate, ms);
                 let current = state.cancel_epoch.load(Ordering::SeqCst) == u.epoch;
                 let to_output = state.router.lock().decide().translation_to_output;
                 let status = if current { LineStatus::Done } else { LineStatus::Cancelled };
@@ -163,6 +166,7 @@ async fn translate_worker(
                     TranscriptLine::new(u.id, Direction::Me, u.text.clone(), u.at).with(status, translated.clone());
                 let _ = app.emit("transcript", &line);
                 if current && to_output {
+                    *state.awaiting_audio.lock() = Some(u.final_at);
                     speaker.speak(translated);
                 }
             }
@@ -371,12 +375,13 @@ impl OutgoingSession {
 
         // Clone voice, cloud TTS and speech-to-speech audio (all PCM16 24 kHz) → BlackHole.
         let (clone_tx, mut clone_rx) = mpsc::unbounded_channel::<Vec<i16>>();
-        let (m2, r2) = (mixer.clone(), router.clone());
+        let (m2, r2, a2) = (mixer.clone(), router.clone(), app.clone());
         let clone_audio_task = tauri::async_runtime::spawn(async move {
             debug_assert_eq!(CLONE_OUT_HZ, TTS_HZ);
             let Ok(mut to_out) = StreamResampler::new(CLONE_OUT_HZ, out_hz) else { return };
             while let Some(pcm) = clone_rx.recv().await {
                 if r2.lock().decide().translation_to_output {
+                    a2.state::<AppState>().first_audio();
                     m2.push_translation(&to_out.process(&i16_to_f32(&pcm)));
                 }
             }
@@ -424,6 +429,9 @@ impl OutgoingSession {
                 let mut rt = state.runtime.lock();
                 rt.session = SessionState::Live;
                 rt.session_started_ms = Some(now_ms());
+                drop(rt);
+                state.latency.lock().clear();
+                *state.providers.usage.lock() = Default::default();
             }
             publish(&app, &state);
             loop {
@@ -451,7 +459,7 @@ impl OutgoingSession {
                                     continue;
                                 }
                                 let epoch = state.cancel_epoch.load(Ordering::SeqCst);
-                                let _ = utter_tx.send(Utterance { id, at, text, source, target, epoch });
+                                let _ = utter_tx.send(Utterance { id, at, text, source, target, epoch, final_at: std::time::Instant::now() });
                             }
                             SpeechEvent::Audio { id, samples, rate } => {
                                 if !state.system_speech.lock().contains(&id) || !router.lock().decide().translation_to_output {
@@ -460,6 +468,7 @@ impl OutgoingSession {
                                 let rs = resamplers.entry(rate).or_insert_with(|| {
                                     StreamResampler::new(rate, out_hz).expect("resampler")
                                 });
+                                state.first_audio();
                                 mixer.push_translation(&rs.process(&i16_to_f32(&samples)));
                             }
                             SpeechEvent::ThemPartial(text) => {

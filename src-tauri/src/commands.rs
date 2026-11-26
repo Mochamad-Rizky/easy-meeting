@@ -39,6 +39,7 @@ pub struct AppStatus {
     pub usage: em_core::provider::Usage,
     pub subtitles: em_core::incoming::SubtitleState,
     pub dictation_download: Option<u8>,
+    pub latency: em_core::metrics::LatencySummary,
 }
 
 pub fn build_status(
@@ -48,6 +49,7 @@ pub fn build_status(
     pace: Pace,
     ps: &em_core::provider::ProviderSettings,
     usage: em_core::provider::Usage,
+    latency: em_core::metrics::LatencySummary,
 ) -> AppStatus {
     AppStatus {
         blackhole_found: rt.blackhole_found,
@@ -70,6 +72,7 @@ pub fn build_status(
         usage,
         subtitles: rt.subtitles.clone(),
         dictation_download: rt.dictation_download,
+        latency,
     }
 }
 
@@ -79,7 +82,8 @@ pub fn current_status(state: &AppState) -> AppStatus {
     let voice = state.voice.lock().summary();
     let ps = state.settings.lock().providers.clone();
     let usage = state.providers.usage.lock().clone();
-    build_status(&rt, &router, &voice, *state.pace.lock(), &ps, usage)
+    let latency = state.latency.lock().summary(em_core::metrics::Span::FinalToAudio);
+    build_status(&rt, &router, &voice, *state.pace.lock(), &ps, usage, latency)
 }
 
 /// Snapshot the status and broadcast it to every window.
@@ -166,6 +170,10 @@ pub async fn start_session(app: AppHandle, state: State<'_, AppState>, cfg: Sess
 
 #[tauri::command]
 pub async fn stop_session(app: AppHandle, state: State<'_, AppState>) -> AppResult<AppStatus> {
+    let report = state.latency.lock().report();
+    if !report.is_empty() {
+        tracing::info!("session latency: {report}");
+    }
     if let Some(sess) = state.session.lock().await.take() {
         sess.stop().await;
     }
@@ -717,6 +725,7 @@ mod tests {
             &VoiceSummary::default(),
             Pace::Live,
             &Default::default(),
+            Default::default(),
             Default::default(),
         );
         let json = serde_json::to_string(&st).unwrap();

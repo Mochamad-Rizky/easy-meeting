@@ -2,6 +2,7 @@ pub mod apple;
 pub mod audio;
 pub mod error;
 pub mod incoming;
+pub mod metrics;
 pub mod provider;
 pub mod router;
 pub mod secrets;

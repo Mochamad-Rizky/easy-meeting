@@ -25,6 +25,7 @@ const status: AppStatus = {
   usage: { mtChars: {}, ttsChars: {}, s2sSeconds: {} },
   subtitles: { state: "off" },
   dictationDownload: null,
+  latency: { lastMs: 820, medianMs: 900 },
 };
 const settings = {
   uiLanguage: "id",
@@ -64,6 +65,11 @@ describe("OverlayView", () => {
     expect(render(status, [line({ status: "partial", translated: "" })])).toContain('ov-line partial');
     expect(render(status, [line({ status: "translating", translated: "" })])).toContain("ov-pending");
     expect(render({ ...status, muted: true }, [])).toContain("BISU");
+  });
+
+  it("shows latency only when enabled", () => {
+    expect(render(status, [line({})], { showLatency: true })).toContain("0,8 dtk");
+    expect(render(status, [line({})])).not.toContain("0,8 dtk");
   });
 
   it("empty overlay invites the user to speak during a session", () => {

@@ -23,6 +23,7 @@ const base: AppStatus = {
   usage: { mtChars: {}, ttsChars: {}, s2sSeconds: {} },
   subtitles: { state: "off" },
   dictationDownload: null,
+  latency: { lastMs: 820, medianMs: 900 },
 };
 const s = (patch: Partial<AppStatus>): AppStatus => ({ ...base, ...patch });
 

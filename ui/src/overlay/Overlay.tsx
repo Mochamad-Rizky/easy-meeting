@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { EyeOff } from "lucide-react";
 import { I18nProvider, resolveLocale, useI18n } from "../i18n";
 import { onNotice, setOverlayVisible, type AppStatus, type Notice, type Settings, type TranscriptLine } from "../lib/api";
+import { formatDecimal } from "../lib/format";
 import { whatTheyHear } from "../lib/hear";
 import { useSettings } from "../lib/useSettings";
 import { useStatus } from "../lib/useStatus";
@@ -39,7 +40,7 @@ const DOT: Record<AppStatus["session"]["state"], string> = { idle: "", connectin
  * which made the text-covered overlay impossible to move.
  */
 export function OverlayView({ status, settings, lines, notice }: { status: AppStatus; settings: Settings; lines: TranscriptLine[]; notice: Notice | null }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const o = settings.overlay;
   const live = status.session.state === "live" || status.session.state === "connecting";
   const hear = whatTheyHear(status, settings.passthroughWhenIdle, settings.providers);
@@ -81,6 +82,9 @@ export function OverlayView({ status, settings, lines, notice }: { status: AppSt
           status.cloudActive && <span className="ov-chip cloud">{t("overlay.chip.cloud")}</span>
         )}
         {live && <span>{t(`pace.${status.pace}`)}</span>}
+        {o.showLatency && status.latency.lastMs !== null && (
+          <span className="num">{t("common.seconds", { n: formatDecimal(status.latency.lastMs / 1000, locale) })}</span>
+        )}
         {status.session.state === "failed" && <span className="ov-err">{t(`errors.${status.session.error.code}`)}</span>}
       </div>
     </div>

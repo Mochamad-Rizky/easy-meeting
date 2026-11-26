@@ -88,6 +88,9 @@ export default function SettingsScreen({ settings, updateSettings, run }: Screen
           <SRow label={t("settings.showOriginal")}>
             <Toggle label={t("settings.showOriginal")} checked={o.showOriginal} onChange={(showOriginal) => setOv({ showOriginal })} />
           </SRow>
+          <SRow label={t("settings.showLatency")}>
+            <Toggle label={t("settings.showLatency")} checked={o.showLatency} onChange={(showLatency) => setOv({ showLatency })} />
+          </SRow>
           <SRow label={t("settings.hideFromShare")} hint={t("settings.hideFromShareHint")}>
             <Toggle label={t("settings.hideFromShare")} checked={o.hideFromScreenShare} onChange={(hideFromScreenShare) => setOv({ hideFromScreenShare })} />
           </SRow>

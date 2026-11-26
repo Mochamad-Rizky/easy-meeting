@@ -72,6 +72,9 @@ export const en: Messages = {
     mutedBadge: "Muted: nothing is sent",
     cancelSpeech: "Cancel speech",
     cancelSpeechHint: "Stop the translated speech that is playing and anything queued (⌃⌥X).",
+    latency: "Latency",
+    latencyValue: "{last} (median {median})",
+    latencyHint: "From the end of an utterance until translated speech starts in the meeting.",
     recent: "Recent",
     empty: "What you and they say will appear here once the session starts.",
     seeAll: "Open full transcript",
@@ -202,6 +205,7 @@ export const en: Messages = {
     sizes: { s: "Small", m: "Medium", l: "Large", xl: "Extra large" },
     opacity: "Background opacity",
     lines: "Utterances shown",
+    showLatency: "Show latency",
     showOriginal: "Show original text",
     hideFromShare: "Hide from screen sharing",
     hideFromShareHint:

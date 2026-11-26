@@ -66,6 +66,10 @@ pub struct AppState {
     settings_path: Option<std::path::PathBuf>,
     /// API keys, provider health and usage.
     pub providers: crate::providers::ProviderRuntime,
+    /// Per-utterance latency of the running session (FR-MET).
+    pub latency: Mutex<em_core::metrics::Latency>,
+    /// When the utterance now being spoken became final; cleared at its first audio.
+    pub awaiting_audio: Mutex<Option<std::time::Instant>>,
     /// Cloud TTS queue of the running session.
     pub tts_queue: Mutex<Option<em_core::provider::tts::TtsQueue>>,
 }
@@ -99,6 +103,8 @@ impl AppState {
             settings_path,
             providers: crate::providers::ProviderRuntime::new(secrets),
             tts_queue: Mutex::new(None),
+            latency: Mutex::new(Default::default()),
+            awaiting_audio: Mutex::new(None),
         }
     }
 
@@ -129,10 +135,19 @@ impl AppState {
         self.router.lock().blackhole_available = p.blackhole_found;
     }
 
+    /// Called whenever translated audio reaches the mixer: closes the latency span.
+    pub fn first_audio(&self) {
+        if let Some(t0) = self.awaiting_audio.lock().take() {
+            let ms = t0.elapsed().as_millis().min(u32::MAX as u128) as u32;
+            self.latency.lock().record(em_core::metrics::Span::FinalToAudio, ms);
+        }
+    }
+
     /// Stop translated speech now: queued clone sentences, system voice, buffered
     /// audio, and translations still in flight.
     pub fn cancel_translation(&self) {
         self.cancel_epoch.fetch_add(1, Ordering::SeqCst);
+        self.awaiting_audio.lock().take();
         if let Some(q) = self.clone_queue.lock().as_ref() {
             q.cancel();
         }

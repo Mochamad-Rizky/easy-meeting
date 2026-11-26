@@ -19,7 +19,7 @@ import {
   type OutgoingMode,
   type Pace,
 } from "../lib/api";
-import { formatClock } from "../lib/format";
+import { formatClock, formatDecimal } from "../lib/format";
 import { whatTheyHear } from "../lib/hear";
 import { PROVIDER_NAMES } from "../lib/providerNames";
 import { useNow } from "../lib/useNow";
@@ -41,7 +41,7 @@ export function SessionBadge({ status }: { status: ScreenProps["status"] }) {
 }
 
 export default function SessionScreen({ status, setStatus, settings, lines, navigate, run }: ScreenProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const running = status.session.state === "live" || status.session.state === "connecting";
   const [myLang, setMyLang] = useState<Lang>(settings.myLang);
   const [theirLang, setTheirLang] = useState<Lang>(settings.theirLang);
@@ -187,6 +187,16 @@ export default function SessionScreen({ status, setStatus, settings, lines, navi
           </div>
           <p className="hint" aria-live="polite">{t(`hear.${hear.hear}`)}</p>
         </div>
+        {status.latency.lastMs !== null && (
+          <SRow label={t("session.latency")} hint={t("session.latencyHint")}>
+            <span className="num">
+              {t("session.latencyValue", {
+                last: t("common.seconds", { n: formatDecimal(status.latency.lastMs / 1000, locale) }),
+                median: t("common.seconds", { n: formatDecimal((status.latency.medianMs ?? 0) / 1000, locale) }),
+              })}
+            </span>
+          </SRow>
+        )}
         <SRow label={t("pace.label")} hint={status.pace === "live" ? t("pace.liveHint") : t("pace.sentenceHint")}>
           <Segmented
             label={t("pace.label")}

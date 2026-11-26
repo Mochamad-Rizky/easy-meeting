@@ -92,6 +92,8 @@ export interface AppStatus {
   subtitles: SubtitleState;
   /** Download progress (%) of the user's dictation model, while it downloads. */
   dictationDownload: number | null;
+  /** Final dictation → first translated audio, in ms (FR-MET). */
+  latency: { lastMs: number | null; medianMs: number | null };
 }
 
 export type SubtitleState =

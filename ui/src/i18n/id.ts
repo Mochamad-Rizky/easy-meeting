@@ -70,6 +70,9 @@ export const id = {
     mutedBadge: "Bisu: tidak ada suara yang dikirim",
     cancelSpeech: "Batalkan suara",
     cancelSpeechHint: "Hentikan suara terjemahan yang sedang diputar dan yang masih antre (⌃⌥X).",
+    latency: "Latensi",
+    latencyValue: "{last} (median {median})",
+    latencyHint: "Dari ucapan selesai sampai suara terjemahan mulai terdengar di meeting.",
     recent: "Terakhir",
     empty: "Ucapan dan terjemahan akan muncul di sini setelah sesi dimulai.",
     seeAll: "Lihat transkrip lengkap",
@@ -201,6 +204,7 @@ export const id = {
     sizes: { s: "Kecil", m: "Sedang", l: "Besar", xl: "Sangat besar" },
     opacity: "Opasitas latar",
     lines: "Jumlah ucapan",
+    showLatency: "Tampilkan latensi",
     showOriginal: "Tampilkan teks asli",
     hideFromShare: "Sembunyikan dari share screen",
     hideFromShareHint:
