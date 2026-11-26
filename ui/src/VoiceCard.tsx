@@ -77,7 +77,7 @@ export default function VoiceCard({
         ) : null}
         <span className="spacer" />
         <div className="segmented" role="radiogroup" aria-label="Sumber suara terjemahan">
-          {(["gemini", "clone"] as const).map((src) => (
+          {(["system", "clone"] as const).map((src) => (
             <button
               key={src}
               role="radio"
@@ -85,13 +85,13 @@ export default function VoiceCard({
               className={v.source === src ? "on" : ""}
               onClick={() => call(() => setVoiceSource(src)).then((s) => s && setStatus(s))}
             >
-              {src === "gemini" ? "Suara Gemini" : "Suara saya"}
+              {src === "system" ? "Suara sistem" : "Suara saya"}
             </button>
           ))}
         </div>
       </div>
       {v.source === "clone" && v.engine.state !== "ready" && (
-        <p className="hint">Sampai mesin suara siap, terjemahan tetap memakai suara Gemini.</p>
+        <p className="hint">Sampai mesin suara siap, terjemahan memakai suara sistem macOS.</p>
       )}
 
       <div className="enroll">

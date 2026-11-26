@@ -7,9 +7,7 @@ function sessionDot(s: AppStatus["session"]): { cls: string; label: string } {
     case "live":
       return { cls: "dot live", label: "live" };
     case "connecting":
-      return { cls: "dot warn", label: "menyambung…" };
-    case "reconnecting":
-      return { cls: "dot warn", label: `menyambung ulang (${s.attempt})` };
+      return { cls: "dot warn", label: "menyiapkan…" };
     case "failed":
       return { cls: "dot fail", label: s.reason };
     default:

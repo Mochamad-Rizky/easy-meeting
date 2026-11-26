@@ -8,10 +8,9 @@ export type SessionState =
   | { state: "idle" }
   | { state: "connecting" }
   | { state: "live" }
-  | { state: "reconnecting"; attempt: number }
   | { state: "failed"; reason: string };
 
-export type VoiceSource = "gemini" | "clone";
+export type VoiceSource = "system" | "clone";
 export type VoiceEngineState =
   | { state: "off" }
   | { state: "starting" }
@@ -27,8 +26,6 @@ export interface VoiceSummary {
 }
 
 export interface AppStatus {
-  hasApiKey: boolean;
-  apiKeyMasked: string | null;
   blackholeFound: boolean;
   inputDevice: string | null;
   speakerWarning: boolean;
@@ -50,8 +47,6 @@ export interface TranscriptLine {
 }
 
 export const getStatus = () => invoke<AppStatus>("get_status");
-export const setApiKey = (key: string) => invoke<AppStatus>("set_api_key", { key });
-export const clearApiKey = () => invoke<AppStatus>("clear_api_key");
 
 export const onStatus = (cb: (s: AppStatus) => void): Promise<UnlistenFn> =>
   listen<AppStatus>("status", (e) => cb(e.payload));

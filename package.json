@@ -4,10 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
+    "dev": "npm run helper && vite",
+    "build": "npm run helper && tsc && vite build",
     "tauri": "tauri",
-    "test": "vitest run"
+    "test": "vitest run",
+    "helper": "swift build -c release --package-path apple-helper"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",

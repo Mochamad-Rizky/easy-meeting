@@ -4,8 +4,6 @@ import { OverlayView } from "./Overlay";
 import type { AppStatus, TranscriptLine } from "./lib/api";
 
 const status: AppStatus = {
-  hasApiKey: true,
-  apiKeyMasked: "FAKEKE…xyz",
   blackholeFound: true,
   inputDevice: "Mic",
   speakerWarning: false,

@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   cancelPlayback,
-  clearApiKey,
   exportTranscript,
   LANG_FLAG,
   LANG_LABEL,
   MODE_LABEL,
-  setApiKey,
   setMode,
   setMuted,
   startSession,
@@ -32,7 +30,6 @@ const SHORTCUTS: [string, string][] = [
 export default function ControlPanel() {
   const [status, setStatus] = useStatus();
   const [lines, clearLines] = useTranscript(Infinity);
-  const [keyInput, setKeyInput] = useState("");
   const [myLang, setMyLang] = useState<Lang>("id");
   const [theirLang, setTheirLang] = useState<Lang>("ja");
   const [busy, setBusy] = useState(false);
@@ -109,7 +106,7 @@ export default function ControlPanel() {
           ) : (
             <button
               className="primary"
-              disabled={busy || !status.hasApiKey}
+              disabled={busy}
               onClick={() => run(() => startSession(myLang, theirLang)).then((s) => s && setStatus(s))}
             >
               Mulai
@@ -201,39 +198,6 @@ export default function ControlPanel() {
         </div>
       </section>
 
-      <section className="card">
-        <h2>API key Gemini</h2>
-        {status.hasApiKey ? (
-          <div className="row">
-            <code>{status.apiKeyMasked}</code>
-            <button disabled={running} onClick={() => run(clearApiKey).then((s) => s && setStatus(s))}>
-              Hapus
-            </button>
-          </div>
-        ) : (
-          <div className="row">
-            <input
-              type="password"
-              placeholder="Tempel API key dari AI Studio"
-              value={keyInput}
-              onChange={(e) => setKeyInput(e.target.value)}
-            />
-            <button
-              disabled={!keyInput.trim()}
-              onClick={() =>
-                run(() => setApiKey(keyInput)).then((s) => {
-                  if (s) {
-                    setStatus(s);
-                    setKeyInput("");
-                  }
-                })
-              }
-            >
-              Simpan
-            </button>
-          </div>
-        )}
-      </section>
 
       <section className="card">
         <h2>Hotkey</h2>
@@ -257,9 +221,8 @@ export default function ControlPanel() {
 function SessionPill({ status }: { status: import("./lib/api").SessionState }) {
   const map = {
     idle: ["idle", "Belum mulai"],
-    connecting: ["warn", "Menyambung…"],
+    connecting: ["warn", "Menyiapkan…"],
     live: ["live", "Live"],
-    reconnecting: ["warn", "Menyambung ulang"],
     failed: ["fail", "Gagal"],
   } as const;
   const [cls, label] = map[status.state];
