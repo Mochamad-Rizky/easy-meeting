@@ -173,7 +173,7 @@ fn run_action(app: &AppHandle, action: Action) {
             if state.router.lock().talk_mode != em_core::router::TalkMode::PushToTalk {
                 commands::set_talk_mode(app.clone(), state.clone(), em_core::router::TalkMode::PushToTalk);
             }
-            commands::set_talking(app.clone(), app.state::<AppState>(), talking);
+            commands::apply_talking(app.clone(), app.state::<AppState>(), talking);
             Notice { kind: "talk", value: on_off(talking) }
         }
         Action::ToggleSession => {

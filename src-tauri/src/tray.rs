@@ -202,7 +202,7 @@ fn on_menu(app: &AppHandle, ev: MenuEvent) {
         "mode_voice" => drop(commands::set_mode(app.clone(), state, OutgoingMode::Voice)),
         "talk" => {
             let talking = !state.router.lock().talking;
-            commands::set_talking(app.clone(), state, talking);
+            commands::apply_talking(app.clone(), state, talking);
         }
         "mute" => {
             let muted = !state.router.lock().muted;

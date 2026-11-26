@@ -274,7 +274,12 @@ pub fn set_talk_mode(app: AppHandle, state: State<'_, AppState>, mode: em_core::
 
 /// Push-to-talk pressed or released. Releasing translates what was said right away.
 #[tauri::command]
-pub fn set_talking(app: AppHandle, state: State<'_, AppState>, talking: bool) -> AppStatus {
+pub fn set_talking(app: AppHandle, window: tauri::Window, state: State<'_, AppState>, talking: bool) -> AppStatus {
+    tracing::info!("push-to-talk: {} (from {} window)", if talking { "talking" } else { "done" }, window.label());
+    apply_talking(app, state, talking)
+}
+
+pub fn apply_talking(app: AppHandle, state: State<'_, AppState>, talking: bool) -> AppStatus {
     let was = std::mem::replace(&mut state.router.lock().talking, talking);
     if was && !talking {
         if let Some(h) = state.helper.lock().as_ref() {

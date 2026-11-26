@@ -9,7 +9,7 @@ import { useStatus } from "../lib/useStatus";
 import { useTranscript } from "../lib/useTranscript";
 
 export default function Overlay() {
-  const [status] = useStatus();
+  const [status, setStatus] = useStatus();
   const [settings] = useSettings();
   const [lines] = useTranscript(5);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -27,7 +27,13 @@ export default function Overlay() {
   if (!status || !settings) return null;
   return (
     <I18nProvider locale={resolveLocale(settings.uiLanguage, navigator.language)}>
-      <OverlayView status={status} settings={settings} lines={lines.slice(-settings.overlay.lines)} notice={notice} />
+      <OverlayView
+        status={status}
+        settings={settings}
+        lines={lines.slice(-settings.overlay.lines)}
+        notice={notice}
+        onTalk={() => setTalking(!status.talking).then(setStatus).catch(console.error)}
+      />
     </I18nProvider>
   );
 }
@@ -39,7 +45,19 @@ const DOT: Record<AppStatus["session"]["state"], string> = { idle: "", connectin
  * Tauri's plain form only drags when the exact clicked element carries the attribute,
  * which made the text-covered overlay impossible to move.
  */
-export function OverlayView({ status, settings, lines, notice }: { status: AppStatus; settings: Settings; lines: TranscriptLine[]; notice: Notice | null }) {
+export function OverlayView({
+  status,
+  settings,
+  lines,
+  notice,
+  onTalk,
+}: {
+  status: AppStatus;
+  settings: Settings;
+  lines: TranscriptLine[];
+  notice: Notice | null;
+  onTalk?: () => void;
+}) {
   const { t, locale } = useI18n();
   const o = settings.overlay;
   const live = status.session.state === "live" || status.session.state === "connecting";
@@ -74,7 +92,7 @@ export function OverlayView({ status, settings, lines, notice }: { status: AppSt
           type="button"
           className={`ov-talk${status.talking ? " on" : ""}`}
           aria-pressed={status.talking}
-          onClick={() => setTalking(!status.talking)}
+          onClick={onTalk}
         >
           {status.talking ? t("overlay.doneTalking") : t("overlay.talk")}
         </button>
