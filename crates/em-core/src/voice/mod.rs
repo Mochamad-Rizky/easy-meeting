@@ -1,4 +1,5 @@
 pub mod client;
+pub mod models;
 pub mod queue;
 
 use serde::{Deserialize, Serialize};

@@ -26,6 +26,8 @@ export type ErrorCode =
   | "VOICE_ENGINE_START"
   | "VOICE_ENGINE_STOPPED"
   | "VOICE_TEST_FAILED"
+  | "VOICE_MODEL_DOWNLOAD"
+  | "VOICE_MODEL_REMOVE"
   | "EXPORT_FAILED"
   | "PROVIDER_AUTH"
   | "PROVIDER_QUOTA"
@@ -63,6 +65,37 @@ export interface VoiceSummary {
   engine: VoiceEngineState;
   enrolled: boolean;
   recording: boolean;
+  /** Hugging Face id of the model the engine loads. */
+  model: string;
+  /** Model download in progress, or a failed one until dismissed. */
+  download: ModelDownload | null;
+}
+
+export interface ModelDownload {
+  model: string;
+  percent: number;
+  error: AppError | null;
+}
+
+export type VoiceModelTier = "fastest" | "balanced" | "precise" | "qualityLight" | "quality" | "best";
+
+/** A catalog entry plus what is on this Mac. */
+export interface VoiceModel {
+  id: string;
+  family: string;
+  params: string;
+  quant: string;
+  sizeBytes: number;
+  tier: VoiceModelTier;
+  installed: boolean;
+  /** Bytes on disk, including a partial download. */
+  diskBytes: number;
+}
+
+export interface VoiceModels {
+  models: VoiceModel[];
+  /** Disk used by the engine's Python packages. */
+  packagesBytes: number;
 }
 
 export interface AppStatus {
@@ -239,6 +272,12 @@ export const stopVoiceRecording = (script: string) => invoke<number>("stop_voice
 export const testVoice = (text: string, lang: Lang) => invoke<void>("test_voice", { text, lang });
 export const deleteVoice = () => invoke<AppStatus>("delete_voice");
 export const playReference = () => invoke<void>("play_reference");
+export const listVoiceModels = () => invoke<VoiceModels>("list_voice_models");
+export const installVoiceModel = (id: string) => invoke<AppStatus>("install_voice_model", { id });
+export const cancelVoiceModelInstall = () => invoke<AppStatus>("cancel_voice_model_install");
+export const uninstallVoiceModel = (id: string) => invoke<AppStatus>("uninstall_voice_model", { id });
+export const setVoiceModel = (id: string) => invoke<AppStatus>("set_voice_model", { id });
+export const removeVoicePackages = () => invoke<AppStatus>("remove_voice_packages");
 
 /** True when `e` is an error object sent by the backend. */
 export function isAppError(e: unknown): e is AppError {
@@ -269,6 +308,7 @@ export interface Settings {
   mode: OutgoingMode;
   pace: Pace;
   voiceSource: VoiceSource;
+  voiceModel: string;
   passthroughWhenIdle: boolean;
   talkMode: TalkMode;
   /** Hear translated speech on your own output too, 0–1 (0 = off). */

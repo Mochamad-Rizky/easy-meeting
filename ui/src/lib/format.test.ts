@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceleratorFromEvent, exportStem, formatAccelerator, formatClock, formatDecimal } from "./format";
+import { acceleratorFromEvent, exportStem, formatAccelerator, formatBytes, formatClock, formatDecimal } from "./format";
 
 describe("format", () => {
   it("clock", () => {
@@ -10,6 +10,11 @@ describe("format", () => {
   it("decimal follows locale", () => {
     expect(formatDecimal(0.83, "id")).toBe("0,8");
     expect(formatDecimal(0.83, "en")).toBe("0.8");
+  });
+  it("bytes as GB or MB", () => {
+    expect(formatBytes(1_711_328_624, "id")).toBe("1,7 GB");
+    expect(formatBytes(1_711_328_624, "en")).toBe("1.7 GB");
+    expect(formatBytes(506_000_000, "en")).toBe("506 MB");
   });
   it("export stem is local date and time", () => {
     expect(exportStem(new Date(2026, 10, 26, 14, 2))).toBe("easy-meeting-2026-11-26-1402");

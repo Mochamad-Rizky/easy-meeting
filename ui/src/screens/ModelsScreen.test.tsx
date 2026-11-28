@@ -11,7 +11,7 @@ import type { ScreenProps } from "./types";
 const props = (privateMode: boolean, cloudActive: boolean): ScreenProps =>
   ({
     status: {
-      voice: { source: "system", engine: { state: "off" }, enrolled: false, recording: false },
+      voice: { source: "system", engine: { state: "off" }, enrolled: false, recording: false, model: "m", download: null },
       usage: { mtChars: { gemini: 1234 }, ttsChars: {}, s2sSeconds: {} },
       providerNotice: null,
       cloudActive,

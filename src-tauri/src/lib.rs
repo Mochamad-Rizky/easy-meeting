@@ -109,6 +109,12 @@ pub fn run() {
             commands::delete_voice,
             commands::stop_voice_engine,
             commands::play_reference,
+            commands::list_voice_models,
+            commands::install_voice_model,
+            commands::cancel_voice_model_install,
+            commands::uninstall_voice_model,
+            commands::set_voice_model,
+            commands::remove_voice_packages,
             commands::list_providers,
             commands::set_provider_key,
             commands::delete_provider_key,
@@ -144,7 +150,10 @@ pub fn run() {
             tauri::RunEvent::Reopen { .. } => tray::show_main(app),
             tauri::RunEvent::Exit => {
                 // Never leave the Python voice sidecar running after the app quits.
-                app.state::<AppState>().voice.lock().kill();
+                let state = app.state::<AppState>();
+                let mut v = state.voice.lock();
+                v.kill();
+                v.cancel_download();
             }
             _ => {}
         });

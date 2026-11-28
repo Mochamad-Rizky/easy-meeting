@@ -406,6 +406,78 @@ pub fn stop_voice_engine(app: AppHandle, state: State<'_, AppState>) -> AppStatu
     publish(&app, &state)
 }
 
+/// A catalog entry with what is on this Mac.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceModelView {
+    #[serde(flatten)]
+    pub model: em_core::voice::models::VoiceModel,
+    pub installed: bool,
+    /// Bytes on disk, including a partial download.
+    pub disk_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceModelsView {
+    pub models: Vec<VoiceModelView>,
+    /// Disk used by the engine's Python packages.
+    pub packages_bytes: u64,
+}
+
+#[tauri::command]
+pub async fn list_voice_models() -> VoiceModelsView {
+    use em_core::voice::models;
+    let cache = models::hub_cache();
+    VoiceModelsView {
+        models: models::CATALOG
+            .iter()
+            .map(|m| VoiceModelView {
+                model: *m,
+                installed: models::is_installed(&cache, m.id),
+                disk_bytes: models::disk_bytes(&models::repo_dir(&cache, m.id)),
+            })
+            .collect(),
+        packages_bytes: voice::packages_bytes(),
+    }
+}
+
+#[tauri::command]
+pub fn install_voice_model(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<AppStatus> {
+    voice::install_model(&app, &state.voice, &id)?;
+    Ok(publish(&app, &state))
+}
+
+/// Stop the running download, or dismiss a failed one.
+#[tauri::command]
+pub fn cancel_voice_model_install(app: AppHandle, state: State<'_, AppState>) -> AppStatus {
+    state.voice.lock().cancel_download();
+    publish(&app, &state)
+}
+
+#[tauri::command]
+pub async fn uninstall_voice_model(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<AppStatus> {
+    voice::uninstall_model(&state.voice, &id)?;
+    state.cancel_translation();
+    Ok(publish(&app, &state))
+}
+
+#[tauri::command]
+pub fn set_voice_model(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<AppStatus> {
+    voice::select_model(&app, &state.voice, &id)?;
+    let model = state.voice.lock().model.clone();
+    state.update_settings(|s| s.voice_model = model);
+    state.cancel_translation();
+    Ok(publish(&app, &state))
+}
+
+#[tauri::command]
+pub async fn remove_voice_packages(app: AppHandle, state: State<'_, AppState>) -> AppResult<AppStatus> {
+    voice::remove_packages(&state.voice)?;
+    state.cancel_translation();
+    Ok(publish(&app, &state))
+}
+
 /// Play the saved reference recording on the Mac's speakers.
 #[tauri::command]
 pub fn play_reference(app: AppHandle) -> AppResult<()> {

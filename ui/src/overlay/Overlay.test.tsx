@@ -18,7 +18,7 @@ const status: AppStatus = {
   myLang: "id",
   theirLang: "ja",
   lastError: null,
-  voice: { source: "clone", engine: { state: "ready" }, enrolled: true, recording: false },
+  voice: { source: "clone", engine: { state: "ready" }, enrolled: true, recording: false, model: "m", download: null },
   pace: "live",
   sessionStartedMs: 0,
   providerNotice: null,

@@ -16,7 +16,7 @@ const base: AppStatus = {
   myLang: "id",
   theirLang: "ja",
   lastError: null,
-  voice: { source: "system", engine: { state: "off" }, enrolled: false, recording: false },
+  voice: { source: "system", engine: { state: "off" }, enrolled: false, recording: false, model: "m", download: null },
   pace: "live",
   sessionStartedMs: 0,
   providerNotice: null,
@@ -46,7 +46,7 @@ describe("whatTheyHear", () => {
   });
   it("voice mode tells which voice speaks", () => {
     expect(whatTheyHear(s({})).hear).toBe("voiceSystem");
-    const clone = { source: "clone" as const, enrolled: true, recording: false };
+    const clone = { source: "clone" as const, enrolled: true, recording: false, model: "m", download: null };
     expect(whatTheyHear(s({ voice: { ...clone, engine: { state: "ready" } } }))).toEqual({ hear: "voiceClone", chip: "clone", tone: "ai" });
     expect(whatTheyHear(s({ voice: { ...clone, engine: { state: "starting" } } })).hear).toBe("voiceCloneNotReady");
   });

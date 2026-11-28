@@ -16,6 +16,12 @@ export function formatDecimal(n: number, locale: Locale): string {
   return n.toLocaleString(locale === "id" ? "id-ID" : "en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 
+/** Disk size: "1,7 GB" / "1.7 GB" from 1 GB on, whole MB below. */
+export function formatBytes(n: number, locale: Locale): string {
+  if (n >= 1e9) return `${formatDecimal(n / 1e9, locale)} GB`;
+  return `${Math.max(0, Math.round(n / 1e6)).toLocaleString(locale === "id" ? "id-ID" : "en-US")} MB`;
+}
+
 /** File name stem for exports: easy-meeting-YYYY-MM-DD-HHmm (local time). */
 export function exportStem(d: Date): string {
   return `easy-meeting-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;

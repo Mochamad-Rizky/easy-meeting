@@ -26,6 +26,8 @@ pub struct Settings {
     pub mode: OutgoingMode,
     pub pace: Pace,
     pub voice_source: VoiceSource,
+    /// Hugging Face id of the voice-clone model the engine loads (see `voice::models::CATALOG`).
+    pub voice_model: String,
     /// Forward the mic to the virtual mic while no session runs (FR-OUT-8).
     pub passthrough_when_idle: bool,
     /// Hear translated speech on your own output device too, 0–1 (0 = off, FR-OUT-13).
@@ -106,6 +108,7 @@ impl Default for Settings {
             mode: OutgoingMode::Voice,
             pace: Pace::Live,
             voice_source: VoiceSource::System,
+            voice_model: crate::voice::models::DEFAULT_MODEL.into(),
             passthrough_when_idle: true,
             monitor_volume: 0.0,
             talk_mode: Default::default(),
@@ -138,6 +141,9 @@ impl Settings {
         }
         if !["s", "m", "l", "xl"].contains(&o.text_size.as_str()) {
             o.text_size = "m".into();
+        }
+        if crate::voice::models::find(&self.voice_model).is_none() {
+            self.voice_model = crate::voice::models::DEFAULT_MODEL.into();
         }
         if !["auto", "id", "en"].contains(&self.ui_language.as_str()) {
             self.ui_language = "auto".into();

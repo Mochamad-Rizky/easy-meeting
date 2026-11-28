@@ -32,6 +32,10 @@ pub enum ErrorCode {
     VoiceEngineStart,
     VoiceEngineStopped,
     VoiceTestFailed,
+    /// A voice model could not be downloaded.
+    VoiceModelDownload,
+    /// A voice model or the engine packages could not be removed.
+    VoiceModelRemove,
     ExportFailed,
     /// The provider rejected the API key (401/403).
     ProviderAuth,

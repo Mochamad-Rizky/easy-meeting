@@ -71,6 +71,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .select:disabled { opacity: 0.45; }
 .input { height: var(--control-h); padding: 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--bg-control); min-width: 220px; user-select: text; -webkit-user-select: text; }
 input[type="range"] { width: 160px; accent-color: var(--accent); }
+progress.progress { width: 120px; accent-color: var(--accent); }
 input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px; margin: 2px 0 0; }
 
 .switch { position: relative; width: 32px; height: 18px; border-radius: 9px; border: 0; padding: 0; background: var(--text-tertiary); transition: background var(--dur-fast) var(--ease); flex: none; }

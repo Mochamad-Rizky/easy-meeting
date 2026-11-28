@@ -101,7 +101,7 @@ impl AppState {
             cancel_epoch: AtomicU64::new(0),
             status_seq: AtomicU64::new(0),
             system_speech: Mutex::new(HashSet::new()),
-            voice: Mutex::new(crate::voice::VoiceRuntime::with_source(settings.voice_source)),
+            voice: Mutex::new(crate::voice::VoiceRuntime::new(settings.voice_source, settings.voice_model.clone())),
             clone_queue: Mutex::new(None),
             pace: Mutex::new(settings.pace),
             settings: Mutex::new(settings),

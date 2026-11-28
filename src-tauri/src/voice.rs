@@ -6,6 +6,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 
 use em_core::error::{AppError, AppResult, ErrorCode, OrCode};
 use em_core::voice::client::CloneClient;
+use em_core::voice::models;
 use parking_lot::Mutex;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -115,6 +116,12 @@ pub struct VoiceRuntime {
     pub client: Option<CloneClient>,
     pub enrolled: bool,
     pub recording: bool,
+    /// Hugging Face id of the model the engine loads.
+    pub model: String,
+    pub download: Option<ModelDownload>,
+    download_child: Option<Child>,
+    /// Bumped on every start, so a reader thread of an older sidecar cannot touch a newer one.
+    generation: u64,
     child: Option<Child>,
     /// Held open for the sidecar's lifetime; if the app dies the pipe closes and
     /// the sidecar exits on its own (see `--watch-stdin`).
@@ -129,11 +136,22 @@ pub struct VoiceSummary {
     pub engine: VoiceEngineState,
     pub enrolled: bool,
     pub recording: bool,
+    pub model: String,
+    pub download: Option<ModelDownload>,
+}
+
+/// A voice model download in progress, or one that failed (until retried or dismissed).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelDownload {
+    pub model: String,
+    pub percent: u8,
+    pub error: Option<AppError>,
 }
 
 impl VoiceRuntime {
-    pub fn with_source(source: VoiceSource) -> Self {
-        Self { source, ..Default::default() }
+    pub fn new(source: VoiceSource, model: String) -> Self {
+        Self { source, model, ..Default::default() }
     }
 
     pub fn summary(&self) -> VoiceSummary {
@@ -142,7 +160,22 @@ impl VoiceRuntime {
             engine: self.engine.clone(),
             enrolled: self.enrolled,
             recording: self.recording,
+            model: self.model.clone(),
+            download: self.download.clone(),
         }
+    }
+
+    fn engine_running(&self) -> bool {
+        matches!(self.engine, VoiceEngineState::Starting | VoiceEngineState::Ready | VoiceEngineState::NeedsVoice)
+    }
+
+    /// Stop a running download; partial files stay so a later install resumes.
+    pub fn cancel_download(&mut self) {
+        if let Some(mut c) = self.download_child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        self.download = None;
     }
 
     pub fn engine_ready(&self) -> bool {
@@ -176,7 +209,7 @@ fn set_engine(app: &AppHandle, engine: VoiceEngineState, client: Option<CloneCli
 /// Start the sidecar once; first run installs packages and downloads ~4 GB.
 pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> AppResult<()> {
     let mut v = voice.lock();
-    if matches!(v.engine, VoiceEngineState::Starting | VoiceEngineState::Ready | VoiceEngineState::NeedsVoice) {
+    if v.engine_running() {
         return Ok(());
     }
     let uv = find_uv().or_code(ErrorCode::VoiceUvMissing)?;
@@ -185,7 +218,18 @@ pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> AppResult<(
     let token = new_token().or_code(ErrorCode::VoiceEngineStart)?;
     let mut cmd = Command::new(uv);
     cmd.current_dir(sidecar_dir())
-        .args(["run", "--quiet", "python", "server.py", "--port", "0", "--watch-stdin", "--voice-dir"])
+        .args([
+            "run",
+            "--quiet",
+            "python",
+            "server.py",
+            "--port",
+            "0",
+            "--watch-stdin",
+            "--model",
+            &v.model,
+            "--voice-dir",
+        ])
         .arg(&dir)
         .env("EM_VOICE_TOKEN", &token)
         .stdin(Stdio::piped())
@@ -200,6 +244,8 @@ pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> AppResult<(
     v.child = Some(child);
     v.engine = VoiceEngineState::Starting;
     v.enrolled = wav.is_file() && txt.is_file();
+    v.generation += 1;
+    let generation = v.generation;
     drop(v);
 
     let app = app.clone();
@@ -209,14 +255,23 @@ pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> AppResult<(
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if let Some(port) = parse_ready_line(&line) {
                     let client = CloneClient::new(format!("http://127.0.0.1:{port}"), &token);
-                    let enrolled = app.state::<AppState>().voice.lock().enrolled;
-                    let st = if enrolled { VoiceEngineState::Ready } else { VoiceEngineState::NeedsVoice };
-                    set_engine(&app, st, Some(client));
+                    let state = app.state::<AppState>();
+                    let (enrolled, current) = {
+                        let v = state.voice.lock();
+                        (v.enrolled, v.generation == generation)
+                    };
+                    if current {
+                        let st = if enrolled { VoiceEngineState::Ready } else { VoiceEngineState::NeedsVoice };
+                        set_engine(&app, st, Some(client));
+                    }
                 }
             }
             // stdout closed: the sidecar exited.
             let state = app.state::<AppState>();
-            let was_running = !matches!(state.voice.lock().engine, VoiceEngineState::Off);
+            let was_running = {
+                let v = state.voice.lock();
+                v.generation == generation && !matches!(v.engine, VoiceEngineState::Off)
+            };
             if was_running {
                 state.voice.lock().client = None;
                 set_engine(
@@ -227,6 +282,144 @@ pub fn start_engine(app: &AppHandle, voice: &Mutex<VoiceRuntime>) -> AppResult<(
             }
         })
         .or_code(ErrorCode::VoiceEngineStart)?;
+    Ok(())
+}
+
+/// Download `id` into the Hugging Face cache in the background; progress goes to the status.
+pub fn install_model(app: &AppHandle, voice: &Mutex<VoiceRuntime>, id: &str) -> AppResult<()> {
+    let model = models::find(id).or_code(ErrorCode::Internal)?;
+    let mut v = voice.lock();
+    if v.download_child.is_some() {
+        return Err(AppError::new(ErrorCode::VoiceModelDownload, "another download is running"));
+    }
+    let uv = find_uv().or_code(ErrorCode::VoiceUvMissing)?;
+    let log = voice_dir(app).or_code(ErrorCode::VoiceModelDownload)?.join("download.log");
+    let child = Command::new(uv)
+        .current_dir(sidecar_dir())
+        .args(["run", "--quiet", "python", "download.py", model.id])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&log).map(Stdio::from).unwrap_or_else(|_| Stdio::null()))
+        .spawn()
+        .or_code(ErrorCode::VoiceModelDownload)?;
+    v.download_child = Some(child);
+    v.download = Some(ModelDownload { model: model.id.into(), percent: 0, error: None });
+    drop(v);
+
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("em-voice-download".into())
+        .spawn(move || watch_download(&app, model, &log))
+        .or_code(ErrorCode::VoiceModelDownload)?;
+    Ok(())
+}
+
+fn watch_download(app: &AppHandle, model: &'static models::VoiceModel, log: &Path) {
+    let state = app.state::<AppState>();
+    let dir = models::repo_dir(&models::hub_cache(), model.id);
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let mut v = state.voice.lock();
+        let Some(child) = v.download_child.as_mut() else { return }; // cancelled
+        let finished = match child.try_wait() {
+            Ok(None) => None,
+            Ok(Some(status)) => Some(status.success().then_some(()).ok_or_else(|| status.to_string())),
+            Err(e) => Some(Err(e.to_string())),
+        };
+        match finished {
+            None => {
+                let percent = (models::disk_bytes(&dir) * 100 / model.size_bytes.max(1)).min(99) as u8;
+                if let Some(d) = v.download.as_mut() {
+                    d.percent = percent;
+                }
+            }
+            Some(result) => {
+                v.download_child = None;
+                v.download = match result {
+                    Ok(()) if models::is_installed(&models::hub_cache(), model.id) => None,
+                    other => {
+                        let tail = std::fs::read_to_string(log).unwrap_or_default();
+                        let last = tail.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
+                        let detail = if last.is_empty() { other.err().unwrap_or_default() } else { last };
+                        tracing::warn!("voice model download failed: {detail}");
+                        Some(ModelDownload {
+                            model: model.id.into(),
+                            percent: 0,
+                            error: Some(AppError::new(ErrorCode::VoiceModelDownload, detail)),
+                        })
+                    }
+                };
+            }
+        }
+        let done = v.download_child.is_none();
+        drop(v);
+        publish(app, &state);
+        if done {
+            return;
+        }
+    }
+}
+
+/// Delete a downloaded model; stops the engine first when it is using it.
+pub fn uninstall_model(voice: &Mutex<VoiceRuntime>, id: &str) -> AppResult<()> {
+    let model = models::find(id).or_code(ErrorCode::Internal)?;
+    {
+        let mut v = voice.lock();
+        if v.download.as_ref().is_some_and(|d| d.model == model.id) {
+            v.cancel_download();
+        }
+        if v.model == model.id && v.engine_running() {
+            v.kill();
+        }
+    }
+    let dir = models::repo_dir(&models::hub_cache(), model.id);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).or_code(ErrorCode::VoiceModelRemove)?;
+    }
+    Ok(())
+}
+
+/// Use `id` from now on; a running engine restarts with it.
+pub fn select_model(app: &AppHandle, voice: &Mutex<VoiceRuntime>, id: &str) -> AppResult<()> {
+    let model = models::find(id).or_code(ErrorCode::Internal)?;
+    let restart = {
+        let mut v = voice.lock();
+        if v.model == model.id {
+            return Ok(());
+        }
+        v.model = model.id.into();
+        let running = v.engine_running();
+        if running {
+            v.kill();
+        }
+        running
+    };
+    if restart {
+        start_engine(app, voice)?;
+    }
+    Ok(())
+}
+
+fn packages_dir() -> PathBuf {
+    sidecar_dir().join(".venv")
+}
+
+/// Disk used by the engine's Python packages.
+pub fn packages_bytes() -> u64 {
+    models::disk_bytes(&packages_dir())
+}
+
+/// Delete the engine's Python packages (reinstalled on the next start); stops the engine.
+pub fn remove_packages(voice: &Mutex<VoiceRuntime>) -> AppResult<()> {
+    {
+        let mut v = voice.lock();
+        v.cancel_download();
+        v.kill();
+    }
+    let dir = packages_dir();
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).or_code(ErrorCode::VoiceModelRemove)?;
+    }
     Ok(())
 }
 

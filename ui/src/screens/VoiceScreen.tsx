@@ -18,6 +18,7 @@ import {
 import { formatClock, formatDecimal } from "../lib/format";
 import { ENROLL_SCRIPTS, MAX_RECORDING_SECS, MIN_RECORDING_SECS, TEST_TEXT } from "../lib/voice";
 import type { ScreenProps } from "./types";
+import VoiceModels from "./VoiceModels";
 
 const ENGINE_TONE: Record<VoiceEngineState["state"], Tone> = { off: "neutral", starting: "warn", needsVoice: "warn", ready: "live", failed: "danger" };
 
@@ -100,6 +101,8 @@ export default function VoiceScreen({ status, setStatus, settings, updateSetting
           </div>
         )}
       </Group>
+
+      <VoiceModels status={status} setStatus={setStatus} run={run} />
 
       <Group title={t("voice.recordTitle")}>
         <div className="group-pad stack">
